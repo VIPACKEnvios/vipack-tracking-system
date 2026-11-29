@@ -4371,6 +4371,8 @@ function Detalle({
     void cargarEvidencias();
   }, [cargarEvidencias]);
 
+  const bloqueoSubidaEvidenciasRef = useRef(false);
+
   async function subirEvidencias(
     tipo: "nota" | "foto",
     archivos:
@@ -4389,6 +4391,12 @@ function Detalle({
       Array.from(
         archivos
       );
+
+    if (bloqueoSubidaEvidenciasRef.current) {
+      return;
+    }
+
+    bloqueoSubidaEvidenciasRef.current = true;
 
     try {
       setSubiendoTipo(tipo);
@@ -4641,6 +4649,7 @@ function Detalle({
           : "No se pudieron subir los archivos."
       );
     } finally {
+      bloqueoSubidaEvidenciasRef.current = false;
       setSubiendoTipo(null);
     }
   }
@@ -5339,6 +5348,99 @@ function SeccionEvidencias({
               "";
           }}
         />
+
+        <div
+          data-vipack-portapapeles
+          tabIndex={0}
+          onPaste={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            if (subiendo) return;
+
+            const imagenes = Array.from(
+              event.clipboardData.files
+            ).filter((archivo) =>
+              archivo.type.startsWith("image/")
+            );
+
+            if (imagenes.length === 0) {
+              window.alert(
+                "No hay una imagen copiada. Copia la imagen desde WhatsApp e intenta nuevamente."
+              );
+              return;
+            }
+
+            onSeleccionar(imagenes);
+          }}
+          className="mt-4 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50 p-3 text-center outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-200"
+        >
+          <button
+            type="button"
+            disabled={subiendo}
+            onClick={async (event) => {
+              const zona = event.currentTarget.parentElement;
+              zona?.focus();
+
+              if (subiendo) return;
+
+              try {
+                const contenido = await navigator.clipboard.read();
+                const imagenes: File[] = [];
+
+                for (const elemento of contenido) {
+                  const tipo = elemento.types.find(
+                    (tipo) => tipo.startsWith("image/")
+                  );
+
+                  if (!tipo) continue;
+
+                  const blob = await elemento.getType(tipo);
+
+                  const extension =
+                    tipo === "image/jpeg"
+                      ? "jpg"
+                      : tipo.split("/")[1] || "png";
+
+                  imagenes.push(
+                    new File(
+                      [blob],
+                      `evidencia-${crypto.randomUUID()}.${extension}`,
+                      { type: tipo }
+                    )
+                  );
+                }
+
+                if (imagenes.length === 0) {
+                  window.alert(
+                    "Copia primero una imagen desde WhatsApp."
+                  );
+                  return;
+                }
+
+                onSeleccionar(imagenes);
+              } catch {
+                zona?.focus();
+
+                window.alert(
+                  "Presiona Ctrl + V en esta area para pegar la imagen copiada."
+                );
+              }
+            }}
+            className="w-full rounded-lg bg-[#072c74] px-3 py-3 text-xs font-black text-white transition hover:bg-blue-900 disabled:opacity-50"
+          >
+            Pegar imagen
+          </button>
+
+          <p className="mt-2 text-xs font-bold text-blue-800">
+            Ctrl + V
+          </p>
+
+          <p className="mt-1 text-[10px] text-slate-500">
+            Copia una imagen de WhatsApp y pegala aqui,
+            sin descargarla.
+          </p>
+        </div>
 
         <div className="mt-4 grid gap-2 sm:grid-cols-3">
           <label
