@@ -80,6 +80,11 @@ const menuInventario: EnlaceMenu[] = [
     icono: <IconoUbicacion />,
   },
   {
+    etiqueta: "Recolectores",
+    href: "/admin/recolectores",
+    icono: <IconoUsuarios />,
+  },
+  {
     etiqueta: "Clientes",
     href: "/clientes",
     icono: <IconoUsuarios />,

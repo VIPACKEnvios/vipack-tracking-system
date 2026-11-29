@@ -87,6 +87,8 @@ export async function proxy(request: NextRequest) {
   // Páginas que no requieren sesión administrativa.
   const isPublicPage =
     path === "/banner-bazares-nuevo.png" ||
+    path === "/descargar-app" ||
+    path === "/vipack-logo.jpg" ||
     path === "/login" ||
     path === "/registro-bazar" ||
     path === "/registro-cliente" ||
