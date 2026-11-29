@@ -248,6 +248,139 @@ export async function PATCH(request: NextRequest) {
 
     const supabase = getSupabaseAdmin();
 
+    // Confirmacion administrativa exclusiva de recolectores.
+    if (estadoNuevo === "aprobado") {
+      if (
+        !["pendiente", "rechazado", "suspendido"]
+          .includes(estadoEsperado)
+      ) {
+        return responder(
+          {
+            success: false,
+            error: "Transicion de estado no permitida",
+          },
+          400
+        );
+      }
+
+      const [perfil, propietarioProtegido] =
+        await Promise.all([
+          supabase
+            .from("recolectores")
+            .select("id,email,rol,activo,estado_aprobacion")
+            .eq("id", recolectorId)
+            .maybeSingle(),
+
+          supabase
+            .from("vipack_propietarios")
+            .select("id")
+            .eq("id", recolectorId)
+            .maybeSingle(),
+        ]);
+
+      if (perfil.error || propietarioProtegido.error) {
+        return responder(
+          {
+            success: false,
+            error: "No se pudo verificar al recolector.",
+          },
+          503
+        );
+      }
+
+      if (propietarioProtegido.data) {
+        return responder(
+          {
+            success: false,
+            error: "La cuenta propietaria esta protegida.",
+          },
+          403
+        );
+      }
+
+      if (
+        !perfil.data ||
+        perfil.data.rol !== "recolector"
+      ) {
+        return responder(
+          {
+            success: false,
+            error: "Recolector no encontrado.",
+          },
+          404
+        );
+      }
+
+      if (
+        perfil.data.estado_aprobacion !== estadoEsperado ||
+        perfil.data.activo !== false
+      ) {
+        return responder(
+          {
+            success: false,
+            error: "El estado cambio. Actualiza la lista.",
+          },
+          409
+        );
+      }
+
+      const {
+        data: cuenta,
+        error: errorCuenta,
+      } = await supabase.auth.admin.getUserById(recolectorId);
+
+      const correoPerfil =
+        typeof perfil.data.email === "string"
+          ? perfil.data.email.trim().toLowerCase()
+          : "";
+
+      if (
+        errorCuenta ||
+        !cuenta.user ||
+        cuenta.user.id.toLowerCase() !==
+          recolectorId.toLowerCase() ||
+        !correoPerfil ||
+        cuenta.user.email?.trim().toLowerCase() !== correoPerfil ||
+        cuenta.user.app_metadata?.tipo_cuenta === "propietario"
+      ) {
+        return responder(
+          {
+            success: false,
+            error: "No se pudo verificar la identidad del recolector.",
+          },
+          503
+        );
+      }
+
+      if (!cuenta.user.email_confirmed_at) {
+        const {
+          data: confirmacion,
+          error: errorConfirmacion,
+        } = await supabase.auth.admin.updateUserById(
+          recolectorId,
+          { email_confirm: true }
+        );
+
+        if (
+          errorConfirmacion ||
+          !confirmacion.user ||
+          confirmacion.user.id.toLowerCase() !==
+            recolectorId.toLowerCase() ||
+          !confirmacion.user.email_confirmed_at ||
+          confirmacion.user.email?.trim().toLowerCase() !==
+            correoPerfil
+        ) {
+          return responder(
+            {
+              success: false,
+              error: "No se pudo confirmar el correo. Aprobacion cancelada.",
+            },
+            503
+          );
+        }
+      }
+    }
+
     const { data, error } = await supabase.rpc(
       "vipack_cambiar_estado_recolector",
       {
