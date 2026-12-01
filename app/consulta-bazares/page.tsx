@@ -233,31 +233,37 @@ function TarjetaBazar({
 
 export default function ConsultaBazaresPage() {
   const [busqueda, setBusqueda] = useState("");
-  const [bazares, setBazares] = useState<BazarConsulta[]>([]);
+  const [todosBazares, setTodosBazares] = useState<BazarConsulta[]>([]);
   const [consultando, setConsultando] = useState(true);
   const [mensaje, setMensaje] = useState("");
   const [errorConsulta, setErrorConsulta] = useState(false);
-  const [busquedaAplicada, setBusquedaAplicada] = useState("");
   const [vista, setVista] = useState<"cuadricula" | "lista">("cuadricula");
 
-  async function cargarBazares(textoBusqueda = "") {
+  function normalizarTexto(texto: string) {
+    return texto
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, " ");
+  }
+
+  const busquedaAplicada = busqueda.trim();
+  const textoNormalizado = normalizarTexto(busqueda);
+
+  const bazares = textoNormalizado
+    ? todosBazares.filter((bazar) =>
+        normalizarTexto(bazar.nombre_bazar).includes(textoNormalizado)
+      )
+    : todosBazares;
+
+  async function cargarBazares() {
     setConsultando(true);
     setMensaje("");
     setErrorConsulta(false);
-    setBusquedaAplicada(textoBusqueda.trim());
 
     try {
-      const parametros = new URLSearchParams();
-
-      if (textoBusqueda.trim()) {
-        parametros.set("buscar", textoBusqueda.trim());
-      }
-
-      const url = parametros.toString()
-        ? `/api/consulta-bazares?${parametros.toString()}`
-        : "/api/consulta-bazares";
-
-      const respuesta = await fetch(url, {
+      const respuesta = await fetch("/api/consulta-bazares", {
         method: "GET",
         cache: "no-store",
       });
@@ -270,12 +276,11 @@ export default function ConsultaBazaresPage() {
         );
       }
 
-      setBazares(resultado.bazares || []);
-      setBusquedaAplicada(textoBusqueda.trim());
+      setTodosBazares(resultado.bazares || []);
       setMensaje(resultado.mensaje || "");
     } catch (error) {
       console.error("Error consultando bazares:", error);
-      setBazares([]);
+      setTodosBazares([]);
       setErrorConsulta(true);
       setMensaje(
         error instanceof Error
@@ -293,12 +298,14 @@ export default function ConsultaBazaresPage() {
 
   function consultarBazar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    void cargarBazares(busqueda);
+
+    if (errorConsulta && !consultando) {
+      void cargarBazares();
+    }
   }
 
   function limpiarConsulta() {
     setBusqueda("");
-    void cargarBazares();
   }
 
   return (
@@ -323,7 +330,7 @@ export default function ConsultaBazaresPage() {
               htmlFor="buscar-bazar"
               className="mb-2 block text-sm font-bold text-slate-700"
             >
-              Buscar bazar por nombre
+              Buscar bazar por nombre (busqueda automatica)
             </label>
 
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:gap-3">
@@ -332,7 +339,7 @@ export default function ConsultaBazaresPage() {
                 type="search"
                 value={busqueda}
                 onChange={(evento) => setBusqueda(evento.target.value)}
-                placeholder="Buscar bazar por nombre..."
+                placeholder="Escribe el nombre del bazar..."
                 autoComplete="off"
                 className="col-span-2 min-w-0 rounded-xl border border-slate-300 px-3 py-3 text-base text-slate-900 sm:flex-1 sm:px-4 sm:text-sm outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
               />
@@ -402,7 +409,7 @@ export default function ConsultaBazaresPage() {
               </div>
 
               <span className="rounded-full bg-teal-100 px-3 py-2 text-xs font-extrabold text-[#073D85] sm:px-5 sm:text-sm">
-                {bazares.length} {bazares.length === 1 ? "bazar registrado" : "bazares registrados"}
+                {bazares.length} {busquedaAplicada ? (bazares.length === 1 ? "bazar encontrado" : "bazares encontrados") : (bazares.length === 1 ? "bazar registrado" : "bazares registrados")}
               </span>
             </div>
           </div>
@@ -419,7 +426,7 @@ export default function ConsultaBazaresPage() {
               <p className="mt-3 text-red-700">{mensaje}</p>
               <button
                 type="button"
-                onClick={() => void cargarBazares(busquedaAplicada)}
+                onClick={() => void cargarBazares()}
                 className="mt-5 rounded-xl bg-[#073D85] px-5 py-3 font-bold !text-white"
               >
                 Reintentar
@@ -429,11 +436,11 @@ export default function ConsultaBazaresPage() {
             <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
               <h3 className="text-xl font-bold text-slate-900">
                 {busquedaAplicada
-                  ? "Bazar no registrado"
+                  ? "No se encontraron coincidencias"
                   : "Todavía no hay bazares activos"}
               </h3>
 
-              <p className="mt-3 text-slate-600">{mensaje}</p>
+              <p className="mt-3 text-slate-600">{busquedaAplicada ? "Intenta escribir otra parte del nombre del bazar." : mensaje}</p>
 
               {busquedaAplicada && (
                 <a
