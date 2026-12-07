@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type PagoRow = {
@@ -367,6 +367,7 @@ export default function PagosPage() {
     }, [pagos]);
 
   function limpiarComprobante() {
+    contextoPegadoRef.current.version++;
     if (previewComprobante) {
       URL.revokeObjectURL(
         previewComprobante
@@ -646,6 +647,9 @@ export default function PagosPage() {
   function seleccionarComprobante(
     archivo: File | null
   ) {
+    if (guardando) return;
+    contextoPegadoRef.current.version++;
+
     if (!archivo) {
       return;
     }
@@ -697,6 +701,141 @@ export default function PagosPage() {
         archivo
       )
     );
+  }
+
+  const bloqueoPegadoRef = useRef(false);
+  const contextoPegadoRef = useRef({
+    folio: "",
+    permitido: false,
+    version: 0,
+  });
+
+  const folioPegado = seleccionado?.folio || "";
+  const permitePegado = Boolean(
+    seleccionado &&
+    !guardando &&
+    !visorComprobante &&
+    !pagoAAnular
+  );
+
+  useEffect(() => {
+    contextoPegadoRef.current = {
+      folio: folioPegado,
+      permitido: permitePegado,
+      version: contextoPegadoRef.current.version + 1,
+    };
+
+    return () => {
+      contextoPegadoRef.current.permitido = false;
+      contextoPegadoRef.current.version++;
+    };
+  }, [folioPegado, permitePegado]);
+
+  useEffect(() => {
+    if (!permitePegado) return;
+
+    function manejarPegado(evento: ClipboardEvent) {
+      if (bloqueoPegadoRef.current || !contextoPegadoRef.current.permitido) return;
+
+      const archivo = Array.from(
+        evento.clipboardData?.files || []
+      ).find((file) => file.type.startsWith("image/"))
+        || Array.from(
+          evento.clipboardData?.items || []
+        ).find(
+          (item) =>
+            item.kind === "file" &&
+            item.type.startsWith("image/")
+        )?.getAsFile();
+
+      if (!archivo) return;
+
+      evento.preventDefault();
+      seleccionarComprobante(archivo);
+    }
+
+    window.addEventListener("paste", manejarPegado);
+
+    return () => {
+      window.removeEventListener("paste", manejarPegado);
+    };
+  });
+
+  async function pegarComprobante() {
+    if (!permitePegado || bloqueoPegadoRef.current) {
+      return;
+    }
+
+    const contexto = {
+      ...contextoPegadoRef.current,
+    };
+
+    bloqueoPegadoRef.current = true;
+
+    function sigueVigente() {
+      const actual = contextoPegadoRef.current;
+
+      return (
+        actual.permitido &&
+        actual.folio === contexto.folio &&
+        actual.version === contexto.version
+      );
+    }
+
+    try {
+      setErrorPago("");
+
+      if (!navigator.clipboard?.read) {
+        throw new Error(
+          "Copia la imagen y presiona Ctrl + V, o selecciona el archivo."
+        );
+      }
+
+      const elementos = await navigator.clipboard.read();
+
+      for (const elemento of elementos) {
+        const tipo = elemento.types.find(
+          (mime) =>
+            mime === "image/png" ||
+            mime === "image/jpeg" ||
+            mime === "image/webp"
+        );
+
+        if (!tipo) continue;
+
+        const blob = await elemento.getType(tipo);
+
+        if (!sigueVigente()) return;
+
+        const extension =
+          tipo === "image/jpeg"
+            ? "jpg"
+            : tipo.split("/")[1];
+
+        const archivo = new File(
+          [blob],
+          `comprobante-${Date.now()}.${extension}`,
+          { type: tipo }
+        );
+
+        seleccionarComprobante(archivo);
+        return;
+      }
+
+      throw new Error(
+        "No hay una imagen compatible en el portapapeles."
+      );
+    } catch (error) {
+      if (sigueVigente()) {
+        setErrorPago(
+          error instanceof Error
+            ? error.message
+            : "No fue posible pegar la imagen."
+        );
+      }
+    } finally {
+      bloqueoPegadoRef.current = false;
+    }
   }
 
   function quitarComprobante() {
@@ -826,6 +965,7 @@ export default function PagosPage() {
     }
 
     try {
+      contextoPegadoRef.current.version++;
       setGuardando(true);
 
       const formData =
@@ -1930,6 +2070,20 @@ export default function PagosPage() {
                 <label className="mb-2 block text-sm font-bold">
                   Comprobante de pago
                 </label>
+
+                <button
+                  type="button"
+                  onClick={pegarComprobante}
+                  disabled={!permitePegado}
+                  className="mb-2 flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-black text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
+                >
+                  Pegar imagen
+                </button>
+
+                <p className="mb-3 text-center text-xs text-slate-500">
+                  Copia el comprobante desde WhatsApp y presiona Ctrl + V
+                  o utiliza el boton Pegar imagen.
+                </p>
 
                 {!previewComprobante ? (
                   <label className="flex cursor-pointer flex-col items-center rounded-xl border-2 border-dashed bg-slate-50 p-5 text-center">
