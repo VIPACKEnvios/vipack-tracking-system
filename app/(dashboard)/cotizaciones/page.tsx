@@ -1078,7 +1078,7 @@ export default function CotizacionesPage() {
       "*DATOS PARA TRANSFERENCIA*",
       "Banco: BBVA",
       "Titular: Viridiana Málaga",
-      "Tarjeta de débito: 4152314408243486",
+      "Tarjeta de débito: 4152314727828488",
       "Descripción o concepto: Escribe tu nombre completo para identificar tu pago.",
       "Una vez realizada la transferencia, envíanos tu comprobante de pago.",
       "",
