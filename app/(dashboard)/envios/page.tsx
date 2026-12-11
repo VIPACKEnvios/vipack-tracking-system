@@ -83,6 +83,8 @@ export default function EnviosPage() {
       ${envio.pedido}
       ${envio.guia}
       ${envio.paqueteria}
+        ${envio.destino || ""}
+        ${envio.servicio_entrega || ""}
       ${envio.estatus_actual}
       ${envio.fecha_envio}
     `.toLowerCase();
@@ -869,6 +871,9 @@ export default function EnviosPage() {
                   <th style={th}>Pedido</th>
                   <th style={th}>Guía</th>
                   <th style={th}>Paquetería</th>
+                  <th style={th}>Bultos</th>
+                  <th style={th}>Destino</th>
+                  <th style={th}>Servicio</th>
                   <th style={th}>Estado</th>
                   <th style={th}>Fecha envío</th>
                   <th style={th}>Último WhatsApp</th>
@@ -902,6 +907,15 @@ export default function EnviosPage() {
                       <td style={td}>{envio.pedido}</td>
                       <td style={td}>{envio.guia}</td>
                       <td style={td}>{envio.paqueteria}</td>
+                      <td style={td}>{envio.cantidad_bultos ?? "-"}</td>
+                      <td style={td}>{envio.destino || "-"}</td>
+                      <td style={td}>
+                        {envio.servicio_entrega === "domicilio"
+                          ? "Domicilio"
+                          : envio.servicio_entrega === "ocurre"
+                            ? "Ocurre"
+                            : "-"}
+                      </td>
 
                       <td style={td}>
                         <span

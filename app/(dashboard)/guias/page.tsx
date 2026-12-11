@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import JSZip from "jszip";
 import { supabase } from "@/lib/supabase";
 import GuiasPaquetexpressPendientes from "./GuiasPaquetexpressPendientes";
+
 export default function GuiasPage() {
   const [logs, setLogs] = useState<string[]>([]);
   const [excelFile, setExcelFile] = useState<File | null>(null);
@@ -1096,6 +1097,12 @@ export default function GuiasPage() {
             />
           </div>
           <div className="flex flex-wrap gap-4">
+            <a
+              href="/guias-por-foto"
+              className="rounded-xl bg-indigo-700 px-6 py-3 font-bold text-white hover:bg-indigo-800"
+            >
+              Digitalizar guías por fotografía
+            </a>
             <button
               onClick={handleValidate}
               className="bg-blue-600 text-white px-6 py-3 rounded-xl"
@@ -1200,6 +1207,7 @@ export default function GuiasPage() {
               </div>
             </div>
           )}
+
             <GuiasPaquetexpressPendientes />
         </div>
       </div>
