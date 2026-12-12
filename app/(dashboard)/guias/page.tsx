@@ -1099,7 +1099,7 @@ export default function GuiasPage() {
           <div className="flex flex-wrap gap-4">
             <a
               href="/guias-por-foto"
-              className="rounded-xl bg-indigo-700 px-6 py-3 font-bold text-white hover:bg-indigo-800"
+              className="rounded-xl bg-indigo-700 px-6 py-3 font-bold !text-white hover:bg-indigo-800"
             >
               Digitalizar guías por fotografía
             </a>

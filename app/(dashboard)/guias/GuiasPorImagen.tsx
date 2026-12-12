@@ -52,7 +52,6 @@ type GuiaImagen = {
 
 export default function GuiasPorImagen() {
   const [guias, setGuias] = useState<GuiaImagen[]>([]);
-  const [formularios, setFormularios] = useState<Record<string, { confirmado: boolean; origen: string; evidencia: string }>>({});
   const [autorizaciones, setAutorizaciones] = useState<Record<string, ResultadoAutorizacionGuia>>({});
   const bloqueosAutorizacion = useRef(new Set<string>());
   const [bloqueosVisuales, setBloqueosVisuales] =
@@ -190,7 +189,6 @@ export default function GuiasPorImagen() {
 
   const limpiar = () => {
     if (procesandoRef.current || bloqueosAutorizacion.current.size) return;
-    setFormularios({});
     setAutorizaciones({});
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current.clear();
@@ -405,29 +403,6 @@ export default function GuiasPorImagen() {
     );
   };
 
-  const fechaCorrecta = (fecha: string): boolean => {
-    const partes = fecha.match(
-      /^(\d{2})\/(\d{2})\/(\d{4})$/
-    );
-
-    if (!partes) return false;
-
-    const dia = Number(partes[1]);
-    const mes = Number(partes[2]);
-    const anio = Number(partes[3]);
-
-    if (anio < 2000 || anio > 2100) return false;
-
-    const valor = new Date(
-      Date.UTC(anio, mes - 1, dia)
-    );
-
-    return (
-      valor.getUTCDate() === dia &&
-      valor.getUTCMonth() === mes - 1 &&
-      valor.getUTCFullYear() === anio
-    );
-  };
 
   const obtenerBloqueos = (
     guia: GuiaImagen,
@@ -460,13 +435,9 @@ export default function GuiasPorImagen() {
       bloqueos.push("Completar ciudad y estado.");
     }
 
-    if (!/^\d{5}$/.test(datos.codigoPostal.trim())) {
-      bloqueos.push("Revisar codigo postal.");
-    }
 
-    if (!fechaCorrecta(datos.fechaEnvio.trim())) {
-      bloqueos.push("Confirmar fecha de envio.");
-    }
+
+
 
     if (
       datos.cantidadCajas === null ||
@@ -480,12 +451,7 @@ export default function GuiasPorImagen() {
       bloqueos.push("Seleccionar tipo de servicio.");
     }
 
-    if (
-      guia.servicio === "domicilio" &&
-      (!datos.direccion.trim() || !datos.colonia.trim())
-    ) {
-      bloqueos.push("Completar direccion y colonia.");
-    }
+
 
     if (
       datos.telefono.trim() &&
@@ -1199,19 +1165,6 @@ export default function GuiasPorImagen() {
     }
   };
 
-  const claveFormulario = (guia: GuiaImagen) => JSON.stringify([
-    guia.id, guia.datos, guia.servicio, guia.revisada,
-    guia.ocr?.texto, guia.clienteConfirmado?.confirmadoEn,
-    guia.clienteConfirmado?.identidadExpiraEn
-  ]);
-  const formulario = (guia: GuiaImagen) => formularios[claveFormulario(guia)] ?? {
-    confirmado: false, origen: "", evidencia: ""
-  };
-  const actualizarFormulario = (guia: GuiaImagen, cambios: Partial<ReturnType<typeof formulario>>) => {
-    if (procesandoRef.current || bloqueosAutorizacion.current.has(guia.id)) return;
-    const clave = claveFormulario(guia);
-    setFormularios(prev => ({ ...prev, [clave]: { ...formulario(guia), ...cambios } }));
-  };
   const entradaPersistente = (
     guia: GuiaImagen
   ): EntradaConsultaPersistente | null => {
@@ -1607,11 +1560,10 @@ export default function GuiasPorImagen() {
   };
 
   const recuperarFotografiaPersistente = async (
-    guia: GuiaImagen
-  ) => {
+    guia: GuiaImagen, enLote = false) => {
 
     if (
-      procesandoRef.current ||
+      (!enLote && procesandoRef.current) ||
       !puedeRecuperarImagen(guia)
     ) return;
 
@@ -1708,13 +1660,124 @@ export default function GuiasPorImagen() {
 
     } finally {
 
+      if (!enLote) procesandoRef.current = false;
+      if (!enLote) setOcupado(false);
+    }
+  };
+
+  const verificarLoteFotografias = async () => {
+    if (procesandoRef.current || !lotePreparado) return;
+
+    const pendientes = guias.filter(
+      guia => puedeRecuperarImagen(guia)
+    );
+
+    if (!pendientes.length) {
+      setMensaje("No hay fotografias pendientes de verificacion.");
+      return;
+    }
+
+    procesandoRef.current = true;
+    setOcupado(true);
+
+    let procesadas = 0;
+
+    try {
+      for (const guia of pendientes) {
+        setMensaje(
+          `Verificando fotografia ${procesadas + 1} de ${pendientes.length}...`
+        );
+
+        await recuperarFotografiaPersistente(guia, true);
+
+        if (existeAlertaPersistente(guia)) {
+          setMensaje(
+            "Verificacion detenida. Revisar conciliacion pendiente."
+          );
+          return;
+        }
+
+        procesadas++;
+      }
+
+      setMensaje(
+        `${procesadas} fotografias procesadas. Revisar su estado de verificacion. WhatsApp no enviado.`
+      );
+    } catch {
+      setMensaje("Verificacion interrumpida. Revisar resultados.");
+    } finally {
+      procesandoRef.current = false;
+      setOcupado(false);
+    }
+  };
+
+
+  const consultarLotePersistente = async () => {
+    if (procesandoRef.current || !lotePreparado) return;
+
+    const pendientes = guias.filter(
+      guia => entradaPersistente(guia) !== null
+    );
+
+    procesandoRef.current = true;
+    setOcupado(true);
+
+    let consultadas = 0;
+
+    try {
+      for (const guia of pendientes) {
+        const entrada = entradaPersistente(guia);
+        const clave = clavePersistente(guia);
+
+        if (!entrada || !clave) break;
+
+        setMensaje(
+          `Consultando guia ${consultadas + 1} de ${pendientes.length}...`
+        );
+
+        const resultado =
+          await consultarAutorizacionPersistente(entrada);
+
+        setConsultasPersistentes(prev => ({
+          ...prev,
+          [clave]: resultado
+        }));
+
+        if (
+          resultado.tipo === "registro" ||
+          resultado.tipo === "conflicto"
+        ) {
+          bloqueosAutorizacion.current.add(guia.id);
+
+          setBloqueosVisuales(prev => ({
+            ...prev,
+            [guia.id]: true
+          }));
+        }
+
+        if (
+          resultado.tipo !== "registro" &&
+          resultado.tipo !== "sin_registro"
+        ) {
+          setMensaje(resultado.mensaje);
+          return;
+        }
+
+        consultadas++;
+      }
+
+      setMensaje(
+        `${consultadas} guias consultadas. WhatsApp no enviado.`
+      );
+    } catch {
+      setMensaje("Consulta interrumpida. Revisar resultados.");
+    } finally {
       procesandoRef.current = false;
       setOcupado(false);
     }
   };
 
   const puedeAutorizar = (guia: GuiaImagen) => {
-    const f = formulario(guia);
     return !bloqueosVisuales[guia.id] &&
       consultaActual(guia)?.tipo === "sin_registro" &&
       !existeAlertaPersistente(guia) &&
@@ -1723,14 +1786,13 @@ export default function GuiasPorImagen() {
       estadoIdentidadFirmada(guia) === "vigente" &&
       !gruposClientes.get(guia.clienteConfirmado!.idCliente)?.inconsistente &&
       ["image/jpeg", "image/png"].includes(guia.archivo.type) &&
-      guia.archivo.size > 0 && guia.archivo.size <= 4 * 1024 * 1024 &&
-      f.confirmado && Boolean(f.origen.trim()) && Boolean(f.evidencia.trim());
+      guia.archivo.size > 0 && guia.archivo.size <= 4 * 1024 * 1024 ;
   };
-  const registrarAutorizacion = async (guia: GuiaImagen) => {
-    if (procesandoRef.current || !puedeAutorizar(guia)) return;
+  const registrarAutorizacion = async (guia: GuiaImagen, enLote = false) => {
+    if ((!enLote && procesandoRef.current) || !puedeAutorizar(guia)) return;
     const cliente = guia.clienteConfirmado;
     if (!cliente?.identidadFirmada || !cliente.identidadExpiraEn || !guia.datos) return;
-    if (!window.confirm("Registrar consentimiento real para " + cliente.nombre + "? No se enviara WhatsApp.")) return;
+    if (!enLote && !window.confirm("Preparar guia para " + cliente.nombre + "? No se enviara WhatsApp.")) return;
     const entrada = entradaPersistente(guia);
     const clave = clavePersistente(guia);
 
@@ -1777,8 +1839,8 @@ export default function GuiasPorImagen() {
       setMensaje("No se pudo revalidar la autorizacion. Registro detenido.");
       return;
     } finally {
-      procesandoRef.current = false;
-      setOcupado(false);
+      if (!enLote) procesandoRef.current = false;
+      if (!enLote) setOcupado(false);
     }
 
     procesandoRef.current = true;
@@ -1789,12 +1851,11 @@ export default function GuiasPorImagen() {
     }));
     setOcupado(true);
     setMensaje("Registrando autorizacion...");
-    const f = formulario(guia);
     try {
       const resultado = await autorizarGuiaImagen({
         archivo: guia.archivo, huella: guia.huella, datos: guia.datos,
         cliente: { ...cliente, identidadFirmada: cliente.identidadFirmada, identidadExpiraEn: cliente.identidadExpiraEn },
-        consentimiento: { consentimientoConfirmado: f.confirmado, revisionConfirmada: true, origen: f.origen, evidencia: f.evidencia }
+        consentimiento: { revisionConfirmada: true }
       });
       setAutorizaciones(prev => ({ ...prev, [guia.id]: resultado }));
       setConsultasPersistentes(prev => {
@@ -1811,16 +1872,96 @@ export default function GuiasPorImagen() {
         });
         setMensaje("Registro rechazado. Consultar antes de continuar.");
       }
-      setMensaje(resultado.estado === "autorizado" ? "Consentimiento registrado. WhatsApp no enviado." : resultado.mensaje);
+      setMensaje(resultado.estado === "autorizado" ? "Guia preparada. WhatsApp no enviado." : resultado.mensaje);
     } catch {
       setAutorizaciones(prev => ({ ...prev, [guia.id]: { estado: "incierto", mensaje: "Registro incierto. Requiere conciliacion.", envioAutorizado: false } }));
       setMensaje("Registro incierto. No reintentar.");
     } finally {
-      setFormularios(prev => { const siguiente = { ...prev }; delete siguiente[claveFormulario(guia)]; return siguiente; });
+      if (!enLote) procesandoRef.current = false;
+      if (!enLote) setOcupado(false);
+    }
+  };
+
+  const prepararLoteGuias = async () => {
+    if (procesandoRef.current || !lotePreparado) return;
+
+    const pendientes = guias.filter(
+      guia => puedeAutorizar(guia)
+    );
+
+    if (!pendientes.length) {
+      setMensaje("No hay guias nuevas disponibles para preparar.");
+      return;
+    }
+
+    if (!window.confirm(
+      `Preparar ${pendientes.length} guias? No se enviara WhatsApp.`
+    )) return;
+
+    procesandoRef.current = true;
+    setOcupado(true);
+
+    let preparadas = 0;
+
+    try {
+      for (const guia of pendientes) {
+        const entrada = entradaPersistente(guia);
+        const clave = clavePersistente(guia);
+
+        if (!entrada || !clave) {
+          setMensaje("Lote detenido: identidad incompleta.");
+          return;
+        }
+
+        setMensaje(
+          `Preparando ${preparadas + 1} de ${pendientes.length}...`
+        );
+
+        await registrarAutorizacion(guia, true);
+
+        const registro =
+          await consultarAutorizacionPersistente(entrada);
+
+        setConsultasPersistentes(prev => ({
+          ...prev,
+          [clave]: registro
+        }));
+
+        if (
+          registro.tipo !== "registro" ||
+          registro.estado !== "autorizado" ||
+          registro.intentos !== 0 ||
+          registro.requiereConciliacion ||
+          !guia.datos ||
+          !coincidenDatosRegistrados(registro, {
+            cantidadBultos: guia.datos.cantidadCajas,
+            servicio: guia.servicio,
+            ciudad: guia.datos.ciudad,
+            estado: guia.datos.estado
+          })
+        ) {
+          setMensaje(
+            `Lote detenido. ${preparadas} guias preparadas. Revisar la guia pendiente.`
+          );
+          return;
+        }
+
+        preparadas++;
+      }
+
+      setMensaje(
+        `${preparadas} guias preparadas. WhatsApp no enviado.`
+      );
+    } catch {
+      setMensaje(
+        "Preparacion interrumpida. Consultar registros antes de continuar."
+      );
+    } finally {
       procesandoRef.current = false;
       setOcupado(false);
     }
   };
+
 
   const puedeEnviarGuia = (guia: GuiaImagen): boolean => {
     const registro = consultaActual(guia);
@@ -2005,16 +2146,10 @@ export default function GuiasPorImagen() {
     etiqueta: string;
   }[] = [
     { clave: "rastreo", etiqueta: "Numero de rastreo" },
-    { clave: "solicitud", etiqueta: "Solicitud de servicio" },
     { clave: "destinatario", etiqueta: "Destinatario" },
-    { clave: "direccion", etiqueta: "Direccion" },
-    { clave: "colonia", etiqueta: "Colonia" },
+    { clave: "telefono", etiqueta: "Telefono de la clienta" },
     { clave: "ciudad", etiqueta: "Ciudad" },
     { clave: "estado", etiqueta: "Estado" },
-    { clave: "codigoPostal", etiqueta: "Codigo postal" },
-    { clave: "telefono", etiqueta: "Telefono de la guia" },
-    { clave: "fechaEnvio", etiqueta: "Fecha de envio (DD/MM/AAAA)" },
-    { clave: "referencia", etiqueta: "Referencia" },
   ];
 
   return (
@@ -2898,7 +3033,7 @@ export default function GuiasPorImagen() {
                     <p className="font-bold text-[#072c74]">Autorizacion de WhatsApp</p>
                     {autorizaciones[guia.id]?.estado === "autorizado" ? (
                       <div role="status" className="rounded bg-green-50 p-2 text-green-800">
-                        Consentimiento registrado. WhatsApp no enviado.
+                        Guia preparada. WhatsApp no enviado.
                         <p className="break-all">ID: {autorizaciones[guia.id]?.estado === "autorizado" && (autorizaciones[guia.id] as Extract<ResultadoAutorizacionGuia, {estado: "autorizado"}>).idNotificacion}</p>
                       </div>
                     ) : autorizaciones[guia.id]?.estado === "incierto" ? (
@@ -2906,19 +3041,10 @@ export default function GuiasPorImagen() {
                     ) : (
                       <fieldset disabled={ocupado || !estaRevisada(guia) || estadoIdentidadFirmada(guia) !== "vigente"} className="space-y-2">
                         <p>Requiere guia revisada, identidad vigente y foto JPG o PNG de hasta 4 MiB.</p>
-                        <label className="flex items-start gap-2">
-                          <input type="checkbox" checked={formulario(guia).confirmado} onChange={e => actualizarFormulario(guia, { confirmado: e.target.checked })}/>
-                          La clienta autorizo recibir esta guia por WhatsApp.
-                        </label>
-                        <label className="block">Origen del consentimiento
-                          <select className="mt-1 w-full rounded border p-2" value={formulario(guia).origen} onChange={e => actualizarFormulario(guia, { origen: e.target.value })}>
-                            <option value="">Seleccionar</option><option>WhatsApp</option><option>Autorizacion escrita</option><option>Otro medio</option>
-                          </select>
-                        </label>
-                        <label className="block">Referencia de evidencia real
-                          <input className="mt-1 w-full rounded border p-2" maxLength={500} value={formulario(guia).evidencia} onChange={e => actualizarFormulario(guia, { evidencia: e.target.value })}/>
-                        </label>
-                        <button type="button" disabled={ocupado || !puedeAutorizar(guia)} onClick={() => void registrarAutorizacion(guia)} className="w-full rounded bg-blue-700 p-2 font-semibold text-white disabled:opacity-50">Registrar autorizacion</button>
+                        <p>Consentimiento consultado automaticamente por cliente.</p>
+
+
+                        <button type="button" disabled={ocupado || !puedeAutorizar(guia)} onClick={() => void registrarAutorizacion(guia)} className="w-full rounded bg-blue-700 p-2 font-semibold text-white disabled:opacity-50">Preparar guia</button>
                       </fieldset>
                     )}
                   </div>
@@ -3109,6 +3235,32 @@ export default function GuiasPorImagen() {
         </button>
 
         <button
+                          type="button"
+                          disabled={ocupado || !lotePreparado}
+                          onClick={() => void consultarLotePersistente()}
+                          className="w-full rounded bg-slate-700 p-2 font-semibold !text-white disabled:opacity-50"
+                        >
+                          Consultar todas las guias
+                        </button>
+
+<button
+  type="button"
+  disabled={ocupado || !lotePreparado || !guias.some(guia => puedeAutorizar(guia))}
+  onClick={() => void prepararLoteGuias()}
+  className="w-full rounded bg-blue-700 p-2 font-semibold !text-white disabled:opacity-50"
+>
+  Preparar todas las guias
+</button>
+<button
+  type="button"
+  disabled={ocupado || !lotePreparado || !guias.some(guia => puedeRecuperarImagen(guia))}
+  onClick={() => void verificarLoteFotografias()}
+  className="w-full rounded bg-blue-700 p-2 font-semibold !text-white disabled:opacity-50"
+>
+  Verificar todas las fotografias
+</button>
+
+<button
           type="button"
           disabled={ocupado || !loteEnviable}
           onClick={() => void enviarGuiasWhatsApp()}

@@ -12,12 +12,7 @@ export type EntradaAutorizacionGuia = {
         identidadFirmada: string;
         identidadExpiraEn: string;
     };
-    consentimiento: {
-        consentimientoConfirmado: boolean;
-        revisionConfirmada: boolean;
-        origen: string;
-        evidencia: string;
-    };
+    consentimiento: { revisionConfirmada: boolean; };
 };
 
 export type ResultadoAutorizacionGuia =
@@ -46,21 +41,6 @@ function objeto(
         typeof valor === "object" &&
         !Array.isArray(valor)
     );
-}
-
-function base64url(texto: string): string {
-
-    const bytes = new TextEncoder().encode(texto);
-
-    return btoa(
-        Array.from(
-            bytes,
-            byte => String.fromCharCode(byte)
-        ).join("")
-    )
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "");
 }
 
 function rechazo(
@@ -149,22 +129,8 @@ export async function autorizarGuiaImagen(
         );
     }
 
-    const origen = consentimiento.origen.trim();
-    const evidencia = consentimiento.evidencia.trim();
-
-    if (
-        consentimiento.consentimientoConfirmado !== true ||
-        consentimiento.revisionConfirmada !== true ||
-        !origen ||
-        origen.length > 100 ||
-        !evidencia ||
-        evidencia.length > 500 ||
-        /[\u0000-\u001f\u007f]/.test(origen) ||
-        /[\u0000-\u001f\u007f]/.test(evidencia)
-    ) {
-        return rechazo(
-            "Confirma la revision y el consentimiento real."
-        );
+    if (consentimiento.revisionConfirmada !== true) {
+        return rechazo("Confirma la revision de la guia.");
     }
 
     const paqueteria =
@@ -309,21 +275,6 @@ export async function autorizarGuiaImagen(
             );
         }
 
-        const encabezado = base64url(
-            JSON.stringify({
-                consentimientoConfirmado: true,
-                revisionConfirmada: true,
-                origen,
-                evidencia
-            })
-        );
-
-        if (encabezado.length > 4096) {
-            return rechazo(
-                "La evidencia supera el limite permitido."
-            );
-        }
-
         registroIniciado = true;
 
         const registro = await fetch(
@@ -337,7 +288,7 @@ export async function autorizarGuiaImagen(
                     "Content-Type": archivo.type,
                     "x-vipack-referencia":
                         preparada.referenciaAutorizacion,
-                    "x-vipack-consentimiento": encabezado
+                    "x-vipack-revision": "true"
                 },
                 body: archivo
             }

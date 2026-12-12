@@ -1,3 +1,4 @@
+import { consultarConsentimientoCliente } from "@/lib/guias-imagenes-consentimiento";
 import { NextRequest, NextResponse } from "next/server";
 import twilio from "twilio";
 
@@ -223,6 +224,16 @@ export async function POST(request: NextRequest) {
 
         const guia = consulta.data[0];
 
+        if (!(await consultarConsentimientoCliente(
+            idCliente,
+            cliente.telefono
+        ))) {
+            return error(
+                "La clienta requiere autorizacion de WhatsApp.",
+                403
+            );
+        }
+
         if (
             Number(guia.id_cliente) !== idCliente ||
             guia.nombre_cliente_autorizado !== cliente.nombre ||
@@ -405,6 +416,13 @@ export async function POST(request: NextRequest) {
             return error("Datos de plantilla invalidos.", 409, !guardado);
         }
 
+        if (!(await consultarConsentimientoCliente(
+            idCliente,
+            identidadFinal.telefono
+        ))) {
+            throw new Error("Consentimiento vigente requerido.");
+        }
+
         const client = twilio(accountSid, authToken, {
             autoRetry: false,
             timeout: 20000
@@ -437,6 +455,36 @@ export async function POST(request: NextRequest) {
         const registrado = await registrarResultado(
             "aceptado", "", sidAceptado
         );
+
+        if (registrado) {
+            try {
+                const resultado = await supabase.rpc(
+                    "conciliar_confirmaciones_guia",
+                    { p_sid: sidAceptado }
+                );
+
+                if (resultado.error) {
+                    return responder({
+                        success: false,
+                        idNotificacion,
+                        estado: "aceptado",
+                        twilioAceptado: true,
+                        whatsappConfirmado: false,
+                        requiereConciliacion: true
+                    }, 503);
+                }
+            } catch {
+                return responder({
+                    success: false,
+                    idNotificacion,
+                    estado: "aceptado",
+                    twilioAceptado: true,
+                    whatsappConfirmado: false,
+                    requiereConciliacion: true
+                }, 503);
+            }
+        }
+
 
         return responder({
             success: registrado,

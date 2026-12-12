@@ -1,3 +1,4 @@
+import { obtenerConsentimientoCliente } from "@/lib/guias-imagenes-consentimiento";
 import { NextRequest, NextResponse } from "next/server";
 
 import { verificarSesionAdmin } from "@/lib/vipack-auth";
@@ -64,108 +65,34 @@ function error(
     }, status);
 }
 
-function leerTexto(
-    valor: unknown,
-    maximo: number
-): string {
-
-    if (
-        typeof valor !== "string" ||
-        !valor.trim() ||
-        valor.trim().length > maximo ||
-        /[\u0000-\u001f\u007f]/.test(valor)
-    ) {
-        throw new ErrorSolicitud(
-            400,
-            "Datos de consentimiento invalidos."
-        );
+function verificarRevision(request: NextRequest): void {
+    if (request.headers.get("x-vipack-revision") === "true") {
+        return;
     }
-
-    return valor.trim();
-}
-
-function leerConsentimiento(request: NextRequest) {
 
     const encabezado = request.headers.get(
         "x-vipack-consentimiento"
     );
 
-    if (
-        !encabezado ||
-        encabezado.length > 4096 ||
-        !/^[A-Za-z0-9_-]+$/.test(encabezado)
-    ) {
-        throw new ErrorSolicitud(
-            400,
-            "Consentimiento requerido."
-        );
-    }
+    if (encabezado && encabezado.length <= 4096) {
+        try {
+            const datos = JSON.parse(
+                Buffer.from(encabezado, "base64url")
+                    .toString("utf8")
+            );
 
-    let valor: unknown;
-
-    try {
-
-        const bytes = Buffer.from(
-            encabezado,
-            "base64url"
-        );
-
-        if (
-            bytes.toString("base64url") !== encabezado
-        ) {
-            throw new Error("Codificacion invalida");
+            if (datos?.revisionConfirmada === true) {
+                return;
+            }
+        } catch {
+            // Encabezado anterior invalido.
         }
-
-        valor = JSON.parse(
-            new TextDecoder("utf-8", {
-                fatal: true
-            }).decode(bytes)
-        );
-
-    } catch {
-
-        throw new ErrorSolicitud(
-            400,
-            "Consentimiento invalido."
-        );
     }
 
-    if (
-        !valor ||
-        typeof valor !== "object" ||
-        Array.isArray(valor)
-    ) {
-        throw new ErrorSolicitud(
-            400,
-            "Consentimiento invalido."
-        );
-    }
-
-    const d = valor as Record<string, unknown>;
-
-    const campos = [
-        "consentimientoConfirmado",
-        "revisionConfirmada",
-        "origen",
-        "evidencia"
-    ];
-
-    if (
-        Object.keys(d).length !== campos.length ||
-        campos.some(c => !Object.hasOwn(d, c)) ||
-        d.consentimientoConfirmado !== true ||
-        d.revisionConfirmada !== true
-    ) {
-        throw new ErrorSolicitud(
-            400,
-            "Se requiere consentimiento y revision explicitos."
-        );
-    }
-
-    return {
-        origen: leerTexto(d.origen, 100),
-        evidencia: leerTexto(d.evidencia, 500)
-    };
+    throw new ErrorSolicitud(
+        400,
+        "Se requiere confirmar la revision de la guia."
+    );
 }
 
 async function leerImagen(
@@ -345,8 +272,7 @@ export async function POST(request: NextRequest) {
 
     try {
 
-        const consentimiento =
-            leerConsentimiento(request);
+        verificarRevision(request);
 
         let verificacion:
             Awaited<
@@ -460,6 +386,19 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        const consentimientoCliente =
+            await obtenerConsentimientoCliente(
+                datos.idCliente,
+                cliente.telefono
+            );
+
+        if (!consentimientoCliente) {
+            return error(
+                "La clienta requiere consentimiento de WhatsApp.",
+                403
+            );
+        }
+
         const almacenada =
             await guardarImagenTemporal(imagen);
 
@@ -524,8 +463,8 @@ export async function POST(request: NextRequest) {
                 p_expira: new Date(
                     datos.expira * 1000
                 ).toISOString(),
-                p_origen: consentimiento.origen,
-                p_evidencia: consentimiento.evidencia
+                p_origen: consentimientoCliente.origen,
+                p_evidencia: consentimientoCliente.evidencia
             }
         );
 

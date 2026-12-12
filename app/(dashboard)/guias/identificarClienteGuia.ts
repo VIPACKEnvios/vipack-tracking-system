@@ -78,401 +78,100 @@ export function normalizarCodigoPostal(valor: unknown): string {
   return /^\d{5}$/.test(codigo) ? codigo : "";
 }
 
-function coinciden(a: unknown, b: unknown): boolean {
-  const primero = normalizarNombre(a);
-  const segundo = normalizarNombre(b);
-
-  return Boolean(
-    primero &&
-    segundo &&
-    primero === segundo
-  );
-}
-
-function similitudNombre(a: string, b: string): number {
-  const primero = normalizarNombre(a);
-  const segundo = normalizarNombre(b);
-
-  if (!primero || !segundo) return 0;
-  if (primero === segundo) return 1;
-
-  const palabrasA = new Set(primero.split(" "));
-  const palabrasB = new Set(segundo.split(" "));
-
-  const comunes = [...palabrasA].filter(
-    (palabra) => palabrasB.has(palabra)
-  ).length;
-
-  return (
-    (2 * comunes) /
-    (palabrasA.size + palabrasB.size)
-  );
-}
-
 export function identificarClienteGuia(
   guia: DatosIdentificacion,
   clientes: ClienteCandidato[]
 ): ResultadoIdentificacion {
-  const nombreGuia = normalizarNombre(
-    guia.destinatario
-  );
-
-  const telefonoGuia = normalizarTelefono(
-    guia.telefono
-  );
-
-  const cpGuia = normalizarCodigoPostal(
-    guia.codigoPostal
-  );
-
-  const candidatos: CoincidenciaCliente[] = [];
-
-  const evidenciaDirecta = new Set<CoincidenciaCliente>();
-
-  for (const cliente of clientes) {
-    if (
-      !Number.isSafeInteger(cliente.idCliente) ||
-      cliente.idCliente <= 0
-    ) {
-      continue;
-    }
-
-    const nombreCliente = normalizarNombre(
-      cliente.nombre
-    );
-
-    const telefonoCliente = normalizarTelefono(
-      cliente.telefono
-    );
-
-    const cpCliente = normalizarCodigoPostal(
-      cliente.codigoPostal
-    );
-
-    const nombreExacto = Boolean(
-      nombreGuia &&
-      nombreGuia === nombreCliente
-    );
-
-    const telefonoExacto = Boolean(
-      telefonoGuia &&
-      telefonoGuia === telefonoCliente
-    );
-
-    const cpExacto = Boolean(
-      cpGuia &&
-      cpGuia === cpCliente
-    );
-
-    const direccionExacta = coinciden(
-      guia.direccion,
-      cliente.direccion
-    );
-
-    const coloniaExacta = coinciden(
-      guia.colonia,
-      cliente.colonia
-    );
-
-    const ciudadExacta = coinciden(
-      guia.ciudad,
-      cliente.ciudad
-    );
-
-    const estadoExacto = coinciden(
-      guia.estado,
-      cliente.estado
-    );
-
-    const domicilioCompleto = Boolean(
-      direccionExacta &&
-      coloniaExacta &&
-      cpExacto &&
-      ciudadExacta &&
-      estadoExacto
-    );
-
-    const similitud = similitudNombre(
-      guia.destinatario,
-      cliente.nombre
-    );
-
-    if (
-      !nombreExacto &&
-      !telefonoExacto &&
-      !domicilioCompleto &&
-      similitud < 0.6
-    ) {
-      continue;
-    }
-
-    let puntuacion = 0;
-    const motivos: string[] = [];
-    const conflictos: string[] = [];
-
-    if (nombreExacto) {
-      puntuacion += 40;
-      motivos.push("Nombre completo coincidente");
-    } else if (similitud >= 0.6) {
-      puntuacion += 20;
-      motivos.push("Nombre parcialmente coincidente");
-    }
-
-    if (telefonoExacto) {
-      puntuacion += 40;
-      motivos.push("Telefono registrado coincidente");
-    }
-
-    if (domicilioCompleto) {
-      puntuacion += 35;
-      motivos.push("Domicilio completo coincidente");
-    }
-
-    if (cpExacto) {
-      puntuacion += 10;
-      motivos.push("Codigo postal coincidente");
-    }
-
-    if (ciudadExacta && estadoExacto) {
-      puntuacion += 5;
-      motivos.push("Ciudad y estado coincidentes");
-    }
-
-    if (
-      telefonoGuia &&
-      telefonoCliente &&
-      telefonoGuia !== telefonoCliente
-    ) {
-      conflictos.push("Telefono diferente al registrado");
-    }
-
-    if (
-      telefonoExacto &&
-      nombreGuia &&
-      !nombreExacto
-    ) {
-      conflictos.push(
-        "El destinatario difiere del cliente registrado"
-      );
-    }
-
-    if (!telefonoCliente) {
-      conflictos.push(
-        "Cliente sin telefono registrado valido"
-      );
-    }
-
-    if (!nombreCliente) {
-      conflictos.push(
-        "Cliente sin nombre registrado valido"
-      );
-    }
-
-    if (cpGuia && cpCliente && !cpExacto) {
-      conflictos.push(
-        "Codigo postal diferente al registrado"
-      );
-    }
-
-    const camposDomicilio = [
-      {
-        guia: guia.direccion,
-        cliente: cliente.direccion,
-        mensaje: "Direccion diferente a la registrada",
-      },
-      {
-        guia: guia.colonia,
-        cliente: cliente.colonia,
-        mensaje: "Colonia diferente a la registrada",
-      },
-      {
-        guia: guia.ciudad,
-        cliente: cliente.ciudad,
-        mensaje: "Ciudad diferente a la registrada",
-      },
-      {
-        guia: guia.estado,
-        cliente: cliente.estado,
-        mensaje: "Estado diferente al registrado",
-      },
-    ];
-
-    for (const campo of camposDomicilio) {
-      const valorGuia = normalizarNombre(campo.guia);
-      const valorCliente = normalizarNombre(campo.cliente);
-
-      if (
-        valorGuia &&
-        valorCliente &&
-        valorGuia !== valorCliente
-      ) {
-        conflictos.push(campo.mensaje);
-      }
-    }
-
-    if (
-      String(guia.telefono ?? "").trim() &&
-      !telefonoGuia
-    ) {
-      conflictos.push("Telefono de la guia invalido");
-    }
-
-    if (
-      String(guia.codigoPostal ?? "").trim() &&
-      !cpGuia
-    ) {
-      conflictos.push("Codigo postal de la guia invalido");
-    }
-
-    let nivel: NivelCoincidencia = "revision";
-
-    if (cliente.activo !== true) {
-      nivel = "bloqueado";
-      conflictos.push("Cliente inactivo o no verificado");
-    } else if (conflictos.length > 0) {
-      nivel = "conflicto";
-    } else if (
-      nombreExacto &&
-      (telefonoExacto || domicilioCompleto)
-    ) {
-      nivel = "alta";
-    }
-
-    const candidato: CoincidenciaCliente = {
-      cliente,
-      puntuacion: Math.min(puntuacion, 100),
-      nivel,
-      motivos,
-      conflictos,
-    };
-
-    candidatos.push(candidato);
-
-    if (
-      nombreExacto ||
-      telefonoExacto ||
-      domicilioCompleto
-    ) {
-      evidenciaDirecta.add(candidato);
-    }
-  }
-
-  for (const candidato of candidatos) {
-    const cliente = candidato.cliente;
-
-    const nombre = normalizarNombre(cliente.nombre);
-    const telefono = normalizarTelefono(cliente.telefono);
-
-    const homonimos = clientes.some(
-      (otro) =>
-        otro.idCliente !== cliente.idCliente &&
-        Boolean(nombre) &&
-        normalizarNombre(otro.nombre) === nombre
-    );
-
-    const telefonoCompartido = clientes.some(
-      (otro) =>
-        otro.idCliente !== cliente.idCliente &&
-        Boolean(telefono) &&
-        normalizarTelefono(otro.telefono) === telefono
-    );
-
-    const idDuplicado =
-      clientes.filter(
-        (otro) => otro.idCliente === cliente.idCliente
-      ).length > 1;
-
-    if (homonimos) {
-      candidato.conflictos.push(
-        "Existen clientes con el mismo nombre"
-      );
-    }
-
-    if (telefonoCompartido) {
-      candidato.conflictos.push(
-        "Telefono compartido por diferentes clientes"
-      );
-    }
-
-    if (idDuplicado) {
-      candidato.conflictos.push(
-        "Identificador de cliente duplicado en el catalogo"
-      );
-    }
-
-    if (
-      candidato.nivel !== "bloqueado" &&
-      candidato.conflictos.length > 0
-    ) {
-      candidato.nivel = "conflicto";
-    }
-  }
-
-  candidatos.sort((a, b) => {
-    const prioridadA = evidenciaDirecta.has(a) ? 1 : 0;
-    const prioridadB = evidenciaDirecta.has(b) ? 1 : 0;
-
-    return (
-      prioridadB - prioridadA ||
-      b.puntuacion - a.puntuacion ||
-      a.cliente.idCliente - b.cliente.idCliente
-    );
-  });
 
   const resultado: ResultadoIdentificacion = {
     estado: "sin_coincidencia",
-    candidatos,
+    candidatos: [],
     sugeridoId: null,
     requiereConfirmacion: true,
     envioAutorizado: false,
   };
 
-  if (candidatos.length === 0) {
+  const nombre = normalizarNombre(guia.destinatario);
+  const telefono = normalizarTelefono(guia.telefono);
+
+  if (!nombre || !telefono) {
     return resultado;
   }
 
-  const directos = candidatos.filter(
-    (item) => evidenciaDirecta.has(item)
+  const coincidencias = clientes.filter(
+    (cliente) =>
+      normalizarNombre(cliente.nombre) === nombre &&
+      normalizarTelefono(cliente.telefono) === telefono
   );
 
-  const relevantes =
-    directos.length > 0 ? directos : candidatos;
-
-  if (
-    relevantes.every(
-      (item) => item.nivel === "bloqueado"
-    )
-  ) {
-    resultado.estado = "bloqueado";
+  if (coincidencias.length === 0) {
     return resultado;
   }
 
-  if (directos.length > 1) {
-    resultado.estado = "conflicto";
-    return resultado;
-  }
+  const telefonoCompartido = clientes.filter(
+    (cliente) =>
+      normalizarTelefono(cliente.telefono) === telefono
+  ).length !== 1;
+
+  resultado.candidatos = coincidencias.map((cliente) => {
+
+    const conflictos: string[] = [];
+
+    const idValido =
+      Number.isSafeInteger(cliente.idCliente) &&
+      cliente.idCliente > 0;
+
+    const idDuplicado = clientes.filter(
+      (otro) => otro.idCliente === cliente.idCliente
+    ).length !== 1;
+
+    if (!idValido || idDuplicado) {
+      conflictos.push("Identificador de cliente no unico");
+    }
+
+    if (telefonoCompartido || coincidencias.length !== 1) {
+      conflictos.push("Cliente o telefono duplicado");
+    }
+
+    if (cliente.activo !== true) {
+      conflictos.push("Cliente inactivo");
+    }
+
+    const nivel: NivelCoincidencia =
+      cliente.activo !== true
+        ? "bloqueado"
+        : conflictos.length > 0
+          ? "conflicto"
+          : "alta";
+
+    return {
+      cliente,
+      puntuacion: nivel === "alta" ? 100 : 0,
+      nivel,
+      motivos: [
+        "Nombre completo coincidente",
+        "Telefono registrado coincidente",
+      ],
+      conflictos,
+    };
+  });
 
   if (
-    relevantes.some(
-      (item) => item.nivel === "conflicto"
-    )
-  ) {
-    resultado.estado = "conflicto";
-    return resultado;
-  }
-
-  if (
-    directos.length === 1 &&
-    directos[0].nivel === "alta"
+    resultado.candidatos.length === 1 &&
+    resultado.candidatos[0].nivel === "alta"
   ) {
     resultado.estado = "coincidencia_alta";
     resultado.sugeridoId =
-      directos[0].cliente.idCliente;
+      resultado.candidatos[0].cliente.idCliente;
 
     return resultado;
   }
 
-  resultado.estado = "revision_manual";
+  resultado.estado = resultado.candidatos.every(
+    (candidato) => candidato.nivel === "bloqueado"
+  )
+    ? "bloqueado"
+    : "conflicto";
 
   return resultado;
 }

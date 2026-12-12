@@ -90,92 +90,46 @@ export async function POST(request: NextRequest) {
         return new NextResponse(null, { status: 400 });
     }
 
-    const estados: Record<string, string> = {
-        sent: "enviado",
-        delivered: "entregado",
-        read: "entregado",
-        failed: "fallido",
-        undelivered: "fallido"
-    };
+    const permitidos = new Set([
+        "sent",
+        "delivered",
+        "read",
+        "failed",
+        "undelivered"
+    ]);
 
-    const estado = estados[datos.MessageStatus || ""];
+    const estado = datos.MessageStatus || "";
 
-    if (!estado) {
+    if (!permitidos.has(estado)) {
         return new NextResponse(null, { status: 204 });
     }
-
-    const permitidos: Record<string, string[]> = {
-        enviado: ["aceptado", "incierto"],
-        entregado: ["aceptado", "enviado", "incierto"],
-        fallido: ["aceptado", "enviado", "incierto"]
-    };
 
     try {
         const supabase = getSupabaseAdmin();
 
-        const { data: registros, error } = await supabase
-            .from("notificaciones_guias_imagenes")
-            .select("id,estado")
-            .eq("twilio_sid", datos.MessageSid)
-            .limit(2);
+        const guardado = await supabase
+            .from("confirmaciones_twilio_guias")
+            .upsert(
+                {
+                    twilio_sid: datos.MessageSid,
+                    estado_twilio: estado
+                },
+                {
+                    onConflict: "twilio_sid,estado_twilio",
+                    ignoreDuplicates: true
+                }
+            );
 
-        if (error || !Array.isArray(registros)) {
+        if (guardado.error) {
             return new NextResponse(null, { status: 503 });
         }
 
-        if (registros.length !== 1) {
-            return new NextResponse(null, { status: 503 });
-        }
+        const conciliacion = await supabase.rpc(
+            "conciliar_confirmaciones_guia",
+            { p_sid: datos.MessageSid }
+        );
 
-        const registro = registros[0];
-
-        if (registro.estado === "procesando") {
-            return new NextResponse(null, { status: 503 });
-        }
-
-        if (!permitidos[estado].includes(registro.estado)) {
-            return new NextResponse(null, { status: 204 });
-        }
-
-        const { data: actualizados, error: errorActualizacion } =
-            await supabase
-                .from("notificaciones_guias_imagenes")
-                .update({ estado })
-                .eq("id", registro.id)
-                .eq("twilio_sid", datos.MessageSid)
-                .in("estado", permitidos[estado])
-                .select("id,estado");
-
-        if (
-            errorActualizacion ||
-            !Array.isArray(actualizados)
-        ) {
-            return new NextResponse(null, { status: 503 });
-        }
-
-        if (actualizados.length !== 1) {
-            const { data: vigente, error: errorConsulta } =
-                await supabase
-                    .from("notificaciones_guias_imagenes")
-                    .select("estado")
-                    .eq("id", registro.id)
-                    .eq("twilio_sid", datos.MessageSid)
-                    .single();
-
-            if (errorConsulta || !vigente) {
-                return new NextResponse(null, { status: 503 });
-            }
-
-            if (
-                vigente.estado === estado ||
-                vigente.estado === "entregado" ||
-                vigente.estado === "fallido" ||
-                (estado === "enviado" &&
-                 vigente.estado === "entregado")
-            ) {
-                return new NextResponse(null, { status: 204 });
-            }
-
+        if (conciliacion.error) {
             return new NextResponse(null, { status: 503 });
         }
 

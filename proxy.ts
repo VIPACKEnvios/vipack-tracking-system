@@ -84,6 +84,37 @@ async function validarSesion(
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
+  // Imagen publica demostrativa para aprobacion de Twilio.
+  // No contiene datos personales ni fotografias de clientes.
+  if (
+    path === "/vipack-guia-ejemplo.jpg" &&
+    (request.method === "GET" || request.method === "HEAD")
+  ) {
+    return NextResponse.next();
+  }
+
+  // Confirmaciones Twilio con validacion de firma propia.
+  if (
+    path === "/api/guias-imagenes/confirmacion" &&
+    request.method === "POST" &&
+    process.env.VIPACK_GUIAS_CONFIRMACIONES_ENABLED === "true"
+  ) {
+    return NextResponse.next();
+  }
+
+  // Recursos estaticos OCR: no contienen datos de clientes.
+  const esRecursoOCR =
+    ["GET", "HEAD"].includes(request.method) &&
+    (
+      path === "/ocr/worker.min.js" ||
+      /^\/ocr\/core\/tesseract-core-(?:(?:relaxedsimd|simd)-)?lstm\.(?:js|wasm|wasm\.js)$/.test(path) ||
+      /^\/ocr\/lang\/(?:spa|eng)\.traineddata$/.test(path)
+    );
+
+  if (esRecursoOCR) {
+    return NextResponse.next();
+  }
+
   // Páginas que no requieren sesión administrativa.
   const isPublicPage =
     path === "/banner-bazares-nuevo.png" ||
@@ -118,7 +149,17 @@ export async function proxy(request: NextRequest) {
     path === "/api/onedrive/callback" ||
     path.startsWith("/api/inventario/");
 
-  if (isPublicPage || isPublicApi) {
+      // Acceso multimedia limitado a tokens firmados.
+    // El endpoint realiza su propia validacion criptografica.
+    if (
+        process.env.VIPACK_GUIAS_MEDIA_ENABLED === "true" &&
+        (request.method === "GET" || request.method === "HEAD") &&
+        /^\/api\/guias-imagenes\/media\/v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(path)
+    ) {
+        return NextResponse.next();
+    }
+
+if (isPublicPage || isPublicApi) {
     return NextResponse.next();
   }
 
