@@ -93,6 +93,9 @@ export default function GuiasPorImagen() {
   const urlsRef = useRef(new Set<string>());
   const huellasRef = useRef(new Set<string>());
   const procesandoRef = useRef(false);
+  const extraccionAutomaticaRef = useRef(new Set<string>());
+  const confirmacionManualRef = useRef(new Set<string>());
+  const identificacionAutomaticaRef = useRef(new Set<string>());
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -782,6 +785,116 @@ export default function GuiasPorImagen() {
     );
   };
 
+  // Flujo automatico de lectura e identificacion.
+  const ejecutarLecturaAutomaticaRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    ejecutarLecturaAutomaticaRef.current = () => {
+      if (ocupado || procesandoRef.current) return;
+
+      const pendientesOCR = guias.filter(
+        guia => !guia.ocr &&
+          !guia.errorOCR &&
+          !extraccionAutomaticaRef.current.has(guia.id)
+      );
+
+      if (pendientesOCR.length > 0) {
+        pendientesOCR.forEach(
+          guia => extraccionAutomaticaRef.current.add(guia.id)
+        );
+
+        void extraerDatos();
+        return;
+      }
+
+      const pendiente = guias.find(guia =>
+        puedeBuscarCliente(guia) &&
+        !identificacionVigente(guia) &&
+        !guia.errorCliente &&
+        guia.datos &&
+        !identificacionAutomaticaRef.current.has(
+          guia.id + ":" + firmaIdentificacion(guia.datos)
+        )
+      );
+
+      if (pendiente?.datos) {
+        identificacionAutomaticaRef.current.add(
+          pendiente.id + ":" + firmaIdentificacion(pendiente.datos)
+        );
+
+        void buscarClientes(pendiente.id);
+      }
+    };
+  });
+
+  useEffect(() => {
+    ejecutarLecturaAutomaticaRef.current();
+  }, [guias, ocupado]);
+
+  // Vincular exclusivamente coincidencias exactas y unicas.
+  const confirmarAutomaticamenteRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    confirmarAutomaticamenteRef.current = () => {
+      if (ocupado || procesandoRef.current) return;
+
+      const pendientes = guias.filter(guia =>
+        !guia.clienteConfirmado &&
+        !confirmacionManualRef.current.has(guia.id) &&
+        !bloqueosAutorizacion.current.has(guia.id) &&
+        guia.identificacion?.estado === "coincidencia_alta" &&
+        guia.identificacion.candidatos.length === 1 &&
+        identificacionVigente(guia)
+      );
+
+      if (!pendientes.length) return;
+
+      const confirmados = new Map<string, NonNullable<GuiaImagen["clienteConfirmado"]>>();
+
+      for (const guia of pendientes) {
+        const candidato = guia.identificacion?.candidatos[0];
+
+        if (
+          !guia.datos ||
+          !candidato ||
+          !puedeConfirmarCliente(guia, candidato) ||
+          !candidato.motivos.includes("Nombre completo coincidente") ||
+          !candidato.motivos.includes("Telefono registrado coincidente") ||
+          !identidadFirmadaVigente(candidato, Date.now())
+        ) continue;
+
+        confirmados.set(guia.id, {
+          idCliente: candidato.idCliente,
+          nombre: candidato.nombre,
+          telefonoParcial: candidato.telefonoParcial,
+          firma: firmaIdentificacion(guia.datos),
+          confirmadoEn: new Date().toISOString(),
+          identidadFirmada: candidato.identidadFirmada,
+          identidadExpiraEn: candidato.identidadExpiraEn
+        });
+      }
+
+      if (!confirmados.size) return;
+
+      setGuias(prev => prev.map(guia => {
+        const confirmado = confirmados.get(guia.id);
+
+        if (
+          !confirmado ||
+          guia.clienteConfirmado ||
+          !guia.datos ||
+          firmaIdentificacion(guia.datos) !== confirmado.firma
+        ) return guia;
+
+        return { ...guia, clienteConfirmado: confirmado };
+      }));
+    };
+  });
+
+  useEffect(() => {
+    confirmarAutomaticamenteRef.current();
+  }, [guias, ocupado]);
+
   const estadoIdentidadFirmada = (
     guia: GuiaImagen
   ): "pendiente" | "vigente" | "vencida" | "no_disponible" => {
@@ -814,6 +927,7 @@ export default function GuiasPorImagen() {
 
   const quitarConfirmacion = (id: string) => {
     if (procesandoRef.current) return;
+    confirmacionManualRef.current.add(id);
 
     setGuias((prev) =>
       prev.map((item) =>
@@ -1985,6 +2099,92 @@ export default function GuiasPorImagen() {
     lotePreparado &&
     guias.every(puedeEnviarGuia);
 
+  const preparacionAutomaticaRef = useRef(new Set<string>());
+  const consultaAutomaticaRef = useRef(new Set<string>());
+  const verificacionAutomaticaRef = useRef(new Set<string>());
+
+  const avanzarPreparacionRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    avanzarPreparacionRef.current = () => {
+      if (ocupado || procesandoRef.current || !lotePreparado) return;
+
+      for (const guia of guias) {
+        const clave = clavePersistente(guia);
+
+        if (
+          !clave ||
+          !confirmacionVigente(guia) ||
+          !estaRevisada(guia) ||
+          existeAlertaPersistente(guia)
+        ) return;
+
+        const registro = consultaActual(guia);
+
+        if (
+          registro?.tipo === "error" ||
+          registro?.tipo === "conflicto"
+        ) return;
+
+        if (
+          registro?.tipo === "registro" &&
+          (
+            registro.requiereConciliacion ||
+            registro.estado !== "autorizado" ||
+            registro.intentos !== 0 ||
+            !datosPersistentesCoinciden(guia)
+          )
+        ) return;
+      }
+
+      const sinConsulta = guias.filter(guia =>
+        !consultaActual(guia) &&
+        !consultaAutomaticaRef.current.has(clavePersistente(guia))
+      );
+
+      if (sinConsulta.length) {
+        sinConsulta.forEach(guia =>
+          consultaAutomaticaRef.current.add(clavePersistente(guia))
+        );
+
+        void consultarLotePersistente();
+        return;
+      }
+
+      const porPreparar = guias.find(guia =>
+        puedeAutorizar(guia) &&
+        !preparacionAutomaticaRef.current.has(clavePersistente(guia))
+      );
+
+      if (porPreparar) {
+        preparacionAutomaticaRef.current.add(
+          clavePersistente(porPreparar)
+        );
+
+        void registrarAutorizacion(porPreparar, true);
+        return;
+      }
+
+      const porVerificar = guias.find(guia =>
+        puedeRecuperarImagen(guia) &&
+        !puedeEnviarGuia(guia) &&
+        !verificacionAutomaticaRef.current.has(clavePersistente(guia))
+      );
+
+      if (porVerificar) {
+        verificacionAutomaticaRef.current.add(
+          clavePersistente(porVerificar)
+        );
+
+        void recuperarFotografiaPersistente(porVerificar);
+      }
+    };
+  });
+
+  useEffect(() => {
+    avanzarPreparacionRef.current();
+  });
+
   const enviarGuiasWhatsApp = async () => {
     if (procesandoRef.current || !loteEnviable) return;
 
@@ -2892,7 +3092,12 @@ export default function GuiasPorImagen() {
                       Autorizacion persistente
                     </p>
 
-                    <button
+                    <details className="w-full rounded-lg border border-gray-200 p-2">
+  <summary className="cursor-pointer text-xs text-gray-500">
+    Opciones avanzadas: Consultar autorizacion anterior
+  </summary>
+  <div className="mt-2">
+    <button
                       type="button"
                       disabled={ocupado || !entradaPersistente(guia)}
                       onClick={() => void consultarRegistroPersistente(guia)}
@@ -2900,10 +3105,12 @@ export default function GuiasPorImagen() {
                     >
                       Consultar autorizacion anterior
                     </button>
+  </div>
+</details>
 
                     {existeAlertaPersistente(guia) && (
                       <p role="alert" className="rounded-lg bg-amber-100 p-2 font-semibold text-amber-900">
-                        Operacion pendiente de conciliacion.
+                        Esta guía requiere atención de la administradora.
                         No repetir el registro.
                       </p>
                     )}
@@ -3044,7 +3251,14 @@ export default function GuiasPorImagen() {
                         <p>Consentimiento consultado automaticamente por cliente.</p>
 
 
-                        <button type="button" disabled={ocupado || !puedeAutorizar(guia)} onClick={() => void registrarAutorizacion(guia)} className="w-full rounded bg-blue-700 p-2 font-semibold text-white disabled:opacity-50">Preparar guia</button>
+                        <details className="w-full rounded-lg border border-gray-200 p-2">
+  <summary className="cursor-pointer text-xs text-gray-500">
+    Opciones avanzadas: Preparar guia
+  </summary>
+  <div className="mt-2">
+    <button type="button" disabled={ocupado || !puedeAutorizar(guia)} onClick={() => void registrarAutorizacion(guia)} className="w-full rounded bg-blue-700 p-2 font-semibold text-white disabled:opacity-50">Preparar guia</button>
+  </div>
+</details>
                       </fieldset>
                     )}
                   </div>
@@ -3216,7 +3430,12 @@ export default function GuiasPorImagen() {
       )}
 
       <div className="mt-5 flex flex-wrap gap-3">
-        <button
+        <details className="w-full rounded-lg border border-gray-200 p-2">
+  <summary className="cursor-pointer text-xs text-gray-500">
+    Opciones avanzadas: Extraer datos
+  </summary>
+  <div className="mt-2">
+    <button
           type="button"
           disabled={ocupado || guias.length === 0}
           onClick={() => void extraerDatos()}
@@ -3224,6 +3443,8 @@ export default function GuiasPorImagen() {
         >
           Extraer datos
         </button>
+  </div>
+</details>
 
         <button
           type="button"
@@ -3234,7 +3455,12 @@ export default function GuiasPorImagen() {
           Generar Excel
         </button>
 
-        <button
+        <details className="w-full rounded-lg border border-gray-200 p-2">
+  <summary className="cursor-pointer text-xs text-gray-500">
+    Opciones avanzadas: Consultar todas las guias
+  </summary>
+  <div className="mt-2">
+    <button
                           type="button"
                           disabled={ocupado || !lotePreparado}
                           onClick={() => void consultarLotePersistente()}
@@ -3242,8 +3468,15 @@ export default function GuiasPorImagen() {
                         >
                           Consultar todas las guias
                         </button>
+  </div>
+</details>
 
-<button
+<details className="w-full rounded-lg border border-gray-200 p-2">
+  <summary className="cursor-pointer text-xs text-gray-500">
+    Opciones avanzadas: Preparar todas las guias
+  </summary>
+  <div className="mt-2">
+    <button
   type="button"
   disabled={ocupado || !lotePreparado || !guias.some(guia => puedeAutorizar(guia))}
   onClick={() => void prepararLoteGuias()}
@@ -3251,7 +3484,14 @@ export default function GuiasPorImagen() {
 >
   Preparar todas las guias
 </button>
-<button
+  </div>
+</details>
+<details className="w-full rounded-lg border border-gray-200 p-2">
+  <summary className="cursor-pointer text-xs text-gray-500">
+    Opciones avanzadas: Verificar todas las fotografias
+  </summary>
+  <div className="mt-2">
+    <button
   type="button"
   disabled={ocupado || !lotePreparado || !guias.some(guia => puedeRecuperarImagen(guia))}
   onClick={() => void verificarLoteFotografias()}
@@ -3259,6 +3499,8 @@ export default function GuiasPorImagen() {
 >
   Verificar todas las fotografias
 </button>
+  </div>
+</details>
 
 <button
           type="button"
@@ -3266,7 +3508,7 @@ export default function GuiasPorImagen() {
           onClick={() => void enviarGuiasWhatsApp()}
           className="rounded-xl bg-green-600 px-5 py-3 text-white disabled:opacity-50"
         >
-          Enviar guias WhatsApp
+          Enviar guías por WhatsApp
         </button>
       </div>
 
