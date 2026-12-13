@@ -145,6 +145,126 @@ async function prepararImagenOCR(
   }
 }
 
+async function prepararRecortePrecision(
+  archivo: File
+): Promise<Blob> {
+  const imagen = await createImageBitmap(archivo);
+
+  try {
+    const w = imagen.width;
+    const h = imagen.height;
+
+    const detector = document.createElement("canvas");
+    detector.width = w;
+    detector.height = Math.ceil(h * 0.16);
+
+    const dc = detector.getContext("2d");
+
+    if (!dc) throw new Error("Canvas no disponible");
+
+    dc.drawImage(imagen, 0, 0);
+
+    const pixeles = dc.getImageData(
+      0, 0, detector.width, detector.height
+    ).data;
+
+    const izquierda = Math.floor(w * 0.68);
+    const derecha = Math.floor(w * 0.91);
+    const grupos: number[][] = [];
+
+    for (
+      let y = Math.floor(h * 0.04);
+      y < Math.floor(h * 0.15);
+      y++
+    ) {
+      let negros = 0;
+
+      for (let x = izquierda; x < derecha; x++) {
+        const i = (y * w + x) * 4;
+
+        const gris =
+          pixeles[i] * 0.299 +
+          pixeles[i + 1] * 0.587 +
+          pixeles[i + 2] * 0.114;
+
+        if (gris < 100) negros++;
+      }
+
+      if (negros / (derecha - izquierda) > 0.90) {
+        const ultimo = grupos[grupos.length - 1];
+
+        if (!ultimo || y > ultimo[ultimo.length - 1] + 1) {
+          grupos.push([y]);
+        } else {
+          ultimo.push(y);
+        }
+      }
+    }
+
+    const franjas = grupos.filter(g => g.length >= 4);
+    const franja = franjas[franjas.length - 1];
+
+    if (!franja) {
+      throw new Error("Franja de precision no localizada");
+    }
+
+    const x = Math.floor(w * 0.65);
+    const y = franja[franja.length - 1] + 1;
+    const ancho = Math.floor(w * 0.92) - x;
+    const alto = Math.floor(h * 0.022);
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = ancho * 4 + 80;
+    canvas.height = alto * 4 + 80;
+
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) throw new Error("Canvas no disponible");
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    ctx.drawImage(
+      imagen,
+      x, y, ancho, alto,
+      40, 40, ancho * 4, alto * 4
+    );
+
+    const datos = ctx.getImageData(
+      0, 0, canvas.width, canvas.height
+    );
+
+    for (let i = 0; i < datos.data.length; i += 4) {
+      const gris =
+        datos.data[i] * 0.299 +
+        datos.data[i + 1] * 0.587 +
+        datos.data[i + 2] * 0.114;
+
+      datos.data[i] = gris;
+      datos.data[i + 1] = gris;
+      datos.data[i + 2] = gris;
+    }
+
+    ctx.putImageData(datos, 0, 0);
+
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        blob => blob
+          ? resolve(blob)
+          : reject(new Error("Recorte no disponible")),
+        "image/png"
+      );
+    });
+
+  } finally {
+    imagen.close();
+  }
+}
+
 async function prepararRecorteRastreo(
   archivo: File,
   desplazamiento = 0,
@@ -586,6 +706,41 @@ export async function crearMotorOCR(
             });
           } catch {
             console.warn("[VIPACK OCR] Recuperacion incompleta.");
+          } finally {
+            await worker.setParameters({
+              tessedit_char_whitelist: "",
+              tessedit_pageseg_mode: PSM.AUTO,
+            });
+          }
+        }
+
+        if (candidatos.size === 0) {
+          try {
+            const recorte = await prepararRecortePrecision(archivo);
+
+            await worker.setParameters({
+              tessedit_pageseg_mode: PSM.SINGLE_LINE,
+              tessedit_char_whitelist: "0123456789",
+            });
+
+            const lectura = await worker.recognize(recorte);
+            const numero = lectura.data.text.replace(/\s+/g, "");
+
+            if (
+              /^\d{12}$/.test(numero) &&
+              lectura.data.confidence >= 80
+            ) {
+              candidatos.add(numero);
+            }
+
+            console.info("[VIPACK OCR PRECISION]", {
+              confianza: lectura.data.confidence,
+              digitos: numero.length,
+              recuperado: Number(candidatos.size) === 1,
+            });
+
+          } catch {
+            console.warn("[VIPACK OCR] Precision no disponible.");
           } finally {
             await worker.setParameters({
               tessedit_char_whitelist: "",
