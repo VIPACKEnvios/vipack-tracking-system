@@ -3165,11 +3165,9 @@ export default function GuiasPorImagen() {
                 </fieldset>
 
                 {guia.datos && confirmacionVigente(guia) && (
-                  <div className="mt-3 space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs">
+                  <div className="hidden">
 
-                    <p className="font-bold text-[#072c74]">
-                      Autorizacion persistente
-                    </p>
+                    <p className="hidden">Autorizacion persistente</p>
 
                     <details className="w-full rounded-lg border border-gray-200 p-2">
   <summary className="cursor-pointer text-xs text-gray-500">
