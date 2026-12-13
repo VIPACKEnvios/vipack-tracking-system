@@ -3600,7 +3600,7 @@ export default function GuiasPorImagen() {
 
       <p className="mt-3 text-xs text-gray-500">
         OCR local activo. Excel disponible para lotes revisados
-        y vinculados. WhatsApp restringido al numero de pruebas.
+        y vinculados. WhatsApp disponible para clientas con consentimiento vigente.
       </p>
 
       {vistaActiva && (
