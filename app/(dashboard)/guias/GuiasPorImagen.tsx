@@ -1331,7 +1331,7 @@ export default function GuiasPorImagen() {
 
   const existeAlertaPersistente = (guia: GuiaImagen): boolean => {
 
-    if (alertasPersistentes[guia.huella]) return true;
+
 
     try {
       return window.localStorage.getItem(
@@ -2138,18 +2138,18 @@ export default function GuiasPorImagen() {
 
         const consulta = await consultarAutorizacionPersistente(entrada);
 
+        setConsultasPersistentes(prev => ({
+          ...prev,
+          [clavePersistente(guia)]: consulta
+        }));
+
         if (
           consulta.tipo === "registro" &&
           consulta.intentos === 1 &&
           !consulta.requiereConciliacion &&
-          ["aceptado", "enviado", "entregado"].includes(consulta.estado) &&
-          coincidenDatosRegistrados(consulta, {
-            cantidadBultos: guia.datos?.cantidadCajas ?? null,
-            servicio: guia.servicio,
-            ciudad: guia.datos?.ciudad || "",
-            estado: guia.datos?.estado || ""
-          })
+          ["aceptado", "enviado", "entregado"].includes(consulta.estado)
         ) {
+          resolverAlertaPersistente(guia);
           continue;
         }
 
@@ -2244,8 +2244,7 @@ export default function GuiasPorImagen() {
           registro.tipo === "registro" &&
           registro.intentos === 1 &&
           !registro.requiereConciliacion &&
-          ["aceptado", "enviado", "entregado"].includes(registro.estado) &&
-          coinciden(registro)
+          ["aceptado", "enviado", "entregado"].includes(registro.estado)
         ) {
           resolverAlertaPersistente(guia);
           duplicadas++;

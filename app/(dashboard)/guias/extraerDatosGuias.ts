@@ -201,6 +201,45 @@ function extraerPaquetexpress(
     /\bTEL\s*:\s*(\d{10})\b/
   );
 
+  // Cantidad total de bultos Paquetexpress.
+  const observaciones = texto.match(
+    /\bOBSERVACIONES\b\s*:?\s*([\s\S]*?)(?=\b(?:REFERENCIA|VALOR DECLARADO|CONDICIONES)\b|$)/
+  )?.[1] ?? "";
+
+  const totales = [...new Set(
+    Array.from(
+      observaciones.matchAll(/\b([1-9]\d{0,2})\s*CAJAS?\b/g),
+      (m) => Number(m[1])
+    )
+  )];
+
+  const tabla = texto.match(
+    /(?:^|\n)\s*CANT\b[^\n]*\n([\s\S]*?)(?=\n\s*(?:VALOR DECLARADO|REFERENCIA|OBSERVACIONES)\b|$)/
+  )?.[1] ?? "";
+
+  const partidas = Array.from(
+    tabla.matchAll(
+      /^\s*([1-9]\d{0,2})[ \t]+CAJAS?\b[^\n]*$/gm
+    ),
+    (m) => Number(m[1])
+  );
+
+  const suma = partidas.reduce((a, b) => a + b, 0);
+
+  if (
+    totales.length > 1 ||
+    (totales.length === 1 && suma > 0 && totales[0] !== suma)
+  ) {
+    datos.cantidadCajas = null;
+    datos.advertencias.push(
+      "Las cantidades no coinciden. Revisar fotografia original."
+    );
+  } else if (totales.length === 1) {
+    datos.cantidadCajas = totales[0];
+  } else if (suma > 0 && suma <= 999) {
+    datos.cantidadCajas = suma;
+  }
+
   datos.advertencias.push(
     "Verificar cantidad de cajas contra la fotografia original."
   );

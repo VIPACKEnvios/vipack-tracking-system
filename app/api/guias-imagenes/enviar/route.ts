@@ -518,7 +518,7 @@ export async function POST(request: NextRequest) {
             })
         });
 
-        if (!/^SM[a-f0-9]{32}$/i.test(mensaje.sid)) {
+        if (!/^(?:SM|MM)[a-f0-9]{32}$/i.test(mensaje.sid)) {
             throw new Error("SID no verificable");
         }
 
