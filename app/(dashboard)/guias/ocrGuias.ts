@@ -146,7 +146,11 @@ async function prepararImagenOCR(
 }
 
 async function prepararRecorteRastreo(
-  archivo: File
+  archivo: File,
+  desplazamiento = 0,
+  altura = 0.027,
+  umbral = 150,
+  posicionFija?: number
 ): Promise<Blob> {
   const imagen = await createImageBitmap(archivo);
 
@@ -215,12 +219,19 @@ async function prepararRecorteRastreo(
 
     const x = Math.floor(imagen.width * 0.65);
 
-    const y = franja
-      ? franja[franja.length - 1] + 1
-      : Math.floor(imagen.height * 0.094);
+    const baseY = posicionFija !== undefined
+      ? Math.floor(imagen.height * posicionFija)
+      : franja
+        ? franja[franja.length - 1] + 1
+        : Math.floor(imagen.height * 0.094);
+
+    const y = Math.max(
+      0,
+      baseY + Math.round(imagen.height * desplazamiento)
+    );
 
     const ancho = Math.ceil(imagen.width * 0.31);
-    const alto = Math.ceil(imagen.height * 0.027);
+    const alto = Math.ceil(imagen.height * altura);
 
     console.info("[VIPACK OCR ADAPTATIVO]", {
       franjaDetectada: Boolean(franja),
@@ -259,7 +270,7 @@ async function prepararRecorteRastreo(
         pixeles.data[i + 1] * 0.587 +
         pixeles.data[i + 2] * 0.114;
 
-      const valor = gris < 150 ? 0 : 255;
+      const valor = gris < umbral ? 0 : 255;
 
       pixeles.data[i] = valor;
       pixeles.data[i + 1] = valor;
@@ -503,6 +514,78 @@ export async function crearMotorOCR(
             }
           } catch {
             console.warn("[VIPACK OCR] Recorte no disponible.");
+          } finally {
+            await worker.setParameters({
+              tessedit_char_whitelist: "",
+              tessedit_pageseg_mode: PSM.AUTO,
+            });
+          }
+        }
+
+        if (candidatos.size === 0) {
+          etapa = "Recuperacion automatica de rastreo";
+
+          const variantes = [
+            { d: -0.004, h: 0.030, u: 150, p: undefined },
+            { d: 0.004, h: 0.030, u: 170, p: undefined },
+            { d: 0, h: 0.032, u: 130, p: 0.090 },
+            { d: 0, h: 0.032, u: 170, p: 0.100 },
+            { d: 0, h: 0.032, u: 150, p: 0.110 },
+            { d: 0, h: 0.032, u: 170, p: 0.085 },
+          ];
+
+          const coincidencias = new Map<string, number>();
+
+          try {
+            for (const variante of variantes) {
+              const recorte = await prepararRecorteRastreo(
+                archivo,
+                variante.d,
+                variante.h,
+                variante.u,
+                variante.p
+              );
+
+              for (const modo of [
+                PSM.SINGLE_WORD,
+                PSM.SINGLE_LINE,
+              ]) {
+                await worker.setParameters({
+                  tessedit_pageseg_mode: modo,
+                  tessedit_char_whitelist: "0123456789",
+                });
+
+                const lectura = await worker.recognize(recorte);
+                const numero = lectura.data.text.replace(/\s+/g, "");
+
+                if (
+                  /^\d{12}$/.test(numero) &&
+                  lectura.data.confidence >= 80
+                ) {
+                  coincidencias.set(
+                    numero,
+                    (coincidencias.get(numero) ?? 0) + 1
+                  );
+                }
+              }
+            }
+
+            if (coincidencias.size === 1) {
+              const [numero, repeticiones] =
+                [...coincidencias.entries()][0];
+
+              if (repeticiones >= 2) {
+                candidatos.add(numero);
+              }
+            }
+
+            console.info("[VIPACK OCR RECUPERACION]", {
+              candidatos: coincidencias.size,
+              recuperado: Number(candidatos.size) === 1,
+              repeticiones: [...coincidencias.values()],
+            });
+          } catch {
+            console.warn("[VIPACK OCR] Recuperacion incompleta.");
           } finally {
             await worker.setParameters({
               tessedit_char_whitelist: "",
