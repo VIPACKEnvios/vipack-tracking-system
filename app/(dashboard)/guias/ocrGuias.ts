@@ -151,33 +151,56 @@ async function prepararRecorteRastreo(
   const imagen = await createImageBitmap(archivo);
 
   try {
-    const x = Math.floor(imagen.width * 0.615);
-    const y = Math.floor(imagen.height * 0.080);
-    const ancho = Math.floor(imagen.width * 0.365);
-    const alto = Math.ceil(imagen.height * 0.048);
+    const x = Math.floor(imagen.width * 0.65);
+    const y = Math.floor(imagen.height * 0.094);
+    const ancho = Math.ceil(imagen.width * 0.31);
+    const alto = Math.ceil(imagen.height * 0.027);
 
     const canvas = document.createElement("canvas");
-
-    canvas.width = 1200;
-    canvas.height = Math.round(1200 * alto / ancho) + 40;
+    canvas.width = ancho * 4 + 80;
+    canvas.height = alto * 4 + 80;
 
     const ctx = canvas.getContext("2d");
 
     if (!ctx) {
-      throw new Error("No se pudo preparar el rastreo.");
+      throw new Error("Canvas no disponible.");
     }
 
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
 
     ctx.drawImage(
       imagen,
       x, y, ancho, alto,
-      20, 20, canvas.width - 40, canvas.height - 40
+      40, 40, ancho * 4, alto * 4
     );
+
+    const pixeles = ctx.getImageData(
+      0, 0, canvas.width, canvas.height
+    );
+
+    for (let i = 0; i < pixeles.data.length; i += 4) {
+      const gris =
+        pixeles.data[i] * 0.299 +
+        pixeles.data[i + 1] * 0.587 +
+        pixeles.data[i + 2] * 0.114;
+
+      const valor = gris < 150 ? 0 : 255;
+
+      pixeles.data[i] = valor;
+      pixeles.data[i + 1] = valor;
+      pixeles.data[i + 2] = valor;
+    }
+
+    ctx.putImageData(pixeles, 0, 0);
+
+    console.info("[VIPACK OCR RECORTE]", {
+      anchoOriginal: imagen.width,
+      altoOriginal: imagen.height,
+      anchoRecorte: canvas.width,
+      altoRecorte: canvas.height,
+    });
 
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
@@ -383,7 +406,7 @@ export async function crearMotorOCR(
             const recorte = await prepararRecorteRastreo(archivo);
 
             await worker.setParameters({
-              tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+              tessedit_pageseg_mode: PSM.SINGLE_WORD,
               tessedit_char_whitelist: "0123456789",
             });
 
