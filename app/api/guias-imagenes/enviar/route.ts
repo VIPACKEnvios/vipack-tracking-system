@@ -103,15 +103,15 @@ export async function GET(request: NextRequest) {
         process.env.TWILIO_WHATSAPP_FROM ||
         process.env.TWILIO_WHATSAPP_NUMBER || "";
     const plantilla = process.env.VIPACK_GUIAS_CONTENT_SID || "";
-    const telefonoPrueba =
-        process.env.VIPACK_GUIAS_TELEFONO_PRUEBA || "";
+    const telefonoPrueba = process.env.VIPACK_GUIAS_TELEFONO_PRUEBA || "";
+        const envioReal = process.env.VIPACK_GUIAS_ENVIO_REAL === "true";
 
     if (
         !/^AC[a-f0-9]{32}$/i.test(accountSid) ||
         !authToken ||
         !/^whatsapp:\+[1-9]\d{7,14}$/.test(remitente) ||
         !/^HX[a-f0-9]{32}$/i.test(plantilla) ||
-        !/^\d{10}$/.test(telefonoPrueba)
+        (!envioReal && !/^\d{10}$/.test(telefonoPrueba))
     ) {
         return error("Configuracion de envio incompleta.", 503);
     }
@@ -127,7 +127,7 @@ export async function GET(request: NextRequest) {
     try {
         const cliente = await verificarIdentidadExclusiva(idCliente);
 
-        if (cliente.telefono !== telefonoPrueba) {
+        if ((!envioReal && cliente.telefono !== telefonoPrueba)) {
             return error("Cliente fuera del modo de pruebas.", 403);
         }
 
@@ -266,13 +266,13 @@ export async function POST(request: NextRequest) {
         const cliente =
             await verificarIdentidadExclusiva(idCliente);
 
-        const telefonoPrueba =
-            process.env.VIPACK_GUIAS_TELEFONO_PRUEBA;
+        const telefonoPrueba = process.env.VIPACK_GUIAS_TELEFONO_PRUEBA || "";
+        const envioReal = process.env.VIPACK_GUIAS_ENVIO_REAL === "true";
 
         if (
-            !telefonoPrueba ||
-            !/^\d{10}$/.test(telefonoPrueba) ||
-            cliente.telefono !== telefonoPrueba
+            (!envioReal && !telefonoPrueba) ||
+            (!envioReal && !/^\d{10}$/.test(telefonoPrueba)) ||
+            (!envioReal && cliente.telefono !== telefonoPrueba)
         ) {
             return error(
                 "Envio restringido al numero autorizado de pruebas.",
