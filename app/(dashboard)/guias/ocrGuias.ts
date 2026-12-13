@@ -151,10 +151,83 @@ async function prepararRecorteRastreo(
   const imagen = await createImageBitmap(archivo);
 
   try {
+    const detector = document.createElement("canvas");
+    detector.width = imagen.width;
+    detector.height = Math.ceil(imagen.height * 0.16);
+
+    const dc = detector.getContext("2d");
+
+    if (!dc) {
+      throw new Error("Detector no disponible.");
+    }
+
+    dc.drawImage(imagen, 0, 0);
+
+    const datos = dc.getImageData(
+      0, 0, detector.width, detector.height
+    ).data;
+
+    const izquierda = Math.floor(imagen.width * 0.68);
+    const derecha = Math.floor(imagen.width * 0.91);
+
+    const filas: number[] = [];
+
+    for (
+      let fila = Math.floor(imagen.height * 0.055);
+      fila < Math.floor(imagen.height * 0.12);
+      fila++
+    ) {
+      let negros = 0;
+
+      for (let columna = izquierda; columna < derecha; columna++) {
+        const i = (fila * detector.width + columna) * 4;
+
+        const gris =
+          datos[i] * 0.299 +
+          datos[i + 1] * 0.587 +
+          datos[i + 2] * 0.114;
+
+        if (gris < 100) negros++;
+      }
+
+      if (negros / (derecha - izquierda) > 0.75) {
+        filas.push(fila);
+      }
+    }
+
+    const grupos: number[][] = [];
+
+    for (const fila of filas) {
+      const ultimo = grupos[grupos.length - 1];
+
+      if (!ultimo || fila - ultimo[ultimo.length - 1] > 3) {
+        grupos.push([fila]);
+      } else {
+        ultimo.push(fila);
+      }
+    }
+
+    const franjas = grupos.filter(
+      (grupo) => grupo.length >= 7
+    );
+
+    const franja = franjas[franjas.length - 1];
+
     const x = Math.floor(imagen.width * 0.65);
-    const y = Math.floor(imagen.height * 0.094);
+
+    const y = franja
+      ? franja[franja.length - 1] + 1
+      : Math.floor(imagen.height * 0.094);
+
     const ancho = Math.ceil(imagen.width * 0.31);
     const alto = Math.ceil(imagen.height * 0.027);
+
+    console.info("[VIPACK OCR ADAPTATIVO]", {
+      franjaDetectada: Boolean(franja),
+      posicionY: y,
+      anchoOriginal: imagen.width,
+      altoOriginal: imagen.height,
+    });
 
     const canvas = document.createElement("canvas");
     canvas.width = ancho * 4 + 80;
