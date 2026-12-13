@@ -26,6 +26,9 @@ const HOJA_CLIENTES = "Clientes";
 type Fila = Record<string, unknown>;
 
 type Solicitud = {
+  whatsapp_autorizado: boolean;
+  whatsapp_fecha_autorizacion: string | null;
+  whatsapp_version_autorizacion: string | null;
 
   id: number; estado: string; nombre: string; telefono: string;
 
@@ -365,7 +368,7 @@ export async function POST(request: NextRequest) {
 
       .from("solicitudes_clientes")
 
-      .select("id,estado,nombre,telefono,direccion,referencia_domicilio,calle,numero_exterior,numero_interior,colonia,delegacion,codigo_postal,ciudad,estado_domicilio,id_cliente_asignado,carpeta_cliente,onedrive_folder_id")
+      .select("id,estado,nombre,telefono,direccion,referencia_domicilio,calle,numero_exterior,numero_interior,colonia,delegacion,codigo_postal,ciudad,estado_domicilio,id_cliente_asignado,carpeta_cliente,onedrive_folder_id,whatsapp_autorizado,whatsapp_fecha_autorizacion,whatsapp_version_autorizacion")
 
       .eq("id", solicitudId).maybeSingle();
 
@@ -698,7 +701,47 @@ export async function POST(request: NextRequest) {
 
     if (eInventario) errorHttp(`Excel y carpeta creados, pero falló inventario: ${eInventario.message}`, 500);
 
-    etapa = "confirmar_solicitud";
+        try {
+
+    if (
+      s.whatsapp_autorizado === true &&
+      s.whatsapp_version_autorizacion === "VIPACK-WA-V1" &&
+      s.whatsapp_fecha_autorizacion &&
+      Number.isFinite(Date.parse(s.whatsapp_fecha_autorizacion)) &&
+      Date.parse(s.whatsapp_fecha_autorizacion) <= Date.now() &&
+      /^521\d{10}$/.test(tel)
+    ) {
+      const { error: errorWhatsApp } = await supabase
+        .from("consentimientos_whatsapp_clientes")
+        .upsert({
+          id_cliente: id,
+          telefono: tel.slice(3),
+          autorizado: true,
+          origen: "Registro web VIPACK",
+          evidencia: `Solicitud ${solicitudId} - VIPACK-WA-V1`,
+          fecha_autorizacion: s.whatsapp_fecha_autorizacion,
+          fecha_actualizacion: new Date().toISOString()
+        }, {
+          onConflict: "id_cliente",
+          ignoreDuplicates: true
+        });
+
+      if (errorWhatsApp) {
+        console.error(
+          "VIPACK: vinculacion WhatsApp pendiente",
+          { solicitudId, idCliente: id }
+        );
+      }
+    }
+
+        } catch {
+      console.error(
+        "VIPACK: vinculacion WhatsApp pendiente",
+        { solicitudId, idCliente: id }
+      );
+    }
+
+etapa = "confirmar_solicitud";
 
     const { data: aprobadas, error: eAprobar } = await supabase.from("solicitudes_clientes").update({
 

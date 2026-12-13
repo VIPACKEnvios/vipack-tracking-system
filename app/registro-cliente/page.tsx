@@ -149,6 +149,10 @@ export default function RegistroClientePage() {
   ) {
     evento.preventDefault();
 
+    const autorizacionWhatsApp =
+      new FormData(evento.currentTarget)
+        .get("whatsapp_autorizado") === "on";
+
     if (enviando) {
       return;
     }
@@ -190,6 +194,7 @@ export default function RegistroClientePage() {
             },
             body:
               JSON.stringify({
+                whatsapp_autorizado: autorizacionWhatsApp,
                 nombre:
                   formulario.nombre.trim(),
                 telefono,
@@ -540,7 +545,7 @@ export default function RegistroClientePage() {
                         valor={formulario.numero_interior}
                         onChange={actualizarCampo}
                         placeholder="Número interior"
-                        
+
                       />
                       <Campo
                         etiqueta="Colonia"
@@ -617,6 +622,7 @@ export default function RegistroClientePage() {
                 <label className="flex cursor-pointer items-start gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-5 transition hover:border-blue-300 hover:bg-blue-50">
                   <input
                     type="checkbox"
+                    name="whatsapp_autorizado"
                     required
                     className="mt-1 h-5 w-5 shrink-0 accent-[#072c74]"
                   />
@@ -625,7 +631,9 @@ export default function RegistroClientePage() {
                     Confirmo que la información proporcionada
                     es correcta y autorizo a VIPACK Envíos a
                     utilizarla para fines de registro,
-                    operación y envío.
+                    operación y envío, incluyendo la recepción de
+                    guías y actualizaciones de mis envíos por WhatsApp.
+                    Podré solicitar la baja de estas notificaciones.
                   </span>
                 </label>
 

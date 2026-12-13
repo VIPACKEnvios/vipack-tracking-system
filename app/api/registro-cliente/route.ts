@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 type RegistroClienteBody = {
+  whatsapp_autorizado?: boolean;
   nombre?: string;
   telefono?: string;
   direccion?: string;
@@ -201,6 +202,15 @@ export async function POST(request: Request) {
         direccion,
         referencia_domicilio: referenciaDomicilio,
         ...camposSeparados,
+        whatsapp_autorizado: body.whatsapp_autorizado === true,
+        whatsapp_fecha_autorizacion:
+          body.whatsapp_autorizado === true
+            ? new Date().toISOString()
+            : null,
+        whatsapp_version_autorizacion:
+          body.whatsapp_autorizado === true
+            ? "VIPACK-WA-V1"
+            : null,
         estado: "pendiente",
         updated_at: new Date().toISOString(),
       })

@@ -2097,162 +2097,256 @@ export default function GuiasPorImagen() {
 
   const loteEnviable =
     lotePreparado &&
-    guias.every(puedeEnviarGuia);
-
-  const preparacionAutomaticaRef = useRef(new Set<string>());
-  const consultaAutomaticaRef = useRef(new Set<string>());
-  const verificacionAutomaticaRef = useRef(new Set<string>());
-
-  const avanzarPreparacionRef = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    avanzarPreparacionRef.current = () => {
-      if (ocupado || procesandoRef.current || !lotePreparado) return;
-
-      for (const guia of guias) {
-        const clave = clavePersistente(guia);
-
-        if (
-          !clave ||
-          !confirmacionVigente(guia) ||
-          !estaRevisada(guia) ||
-          existeAlertaPersistente(guia)
-        ) return;
-
-        const registro = consultaActual(guia);
-
-        if (
-          registro?.tipo === "error" ||
-          registro?.tipo === "conflicto"
-        ) return;
-
-        if (
-          registro?.tipo === "registro" &&
-          (
-            registro.requiereConciliacion ||
-            registro.estado !== "autorizado" ||
-            registro.intentos !== 0 ||
-            !datosPersistentesCoinciden(guia)
-          )
-        ) return;
-      }
-
-      const sinConsulta = guias.filter(guia =>
-        !consultaActual(guia) &&
-        !consultaAutomaticaRef.current.has(clavePersistente(guia))
-      );
-
-      if (sinConsulta.length) {
-        sinConsulta.forEach(guia =>
-          consultaAutomaticaRef.current.add(clavePersistente(guia))
-        );
-
-        void consultarLotePersistente();
-        return;
-      }
-
-      const porPreparar = guias.find(guia =>
-        puedeAutorizar(guia) &&
-        !preparacionAutomaticaRef.current.has(clavePersistente(guia))
-      );
-
-      if (porPreparar) {
-        preparacionAutomaticaRef.current.add(
-          clavePersistente(porPreparar)
-        );
-
-        void registrarAutorizacion(porPreparar, true);
-        return;
-      }
-
-      const porVerificar = guias.find(guia =>
-        puedeRecuperarImagen(guia) &&
-        !puedeEnviarGuia(guia) &&
-        !verificacionAutomaticaRef.current.has(clavePersistente(guia))
-      );
-
-      if (porVerificar) {
-        verificacionAutomaticaRef.current.add(
-          clavePersistente(porVerificar)
-        );
-
-        void recuperarFotografiaPersistente(porVerificar);
-      }
-    };
-  });
-
-  useEffect(() => {
-    avanzarPreparacionRef.current();
-  });
+    guias.every(guia =>
+      estadoIdentidadFirmada(guia) === "vigente" &&
+      ["image/jpeg", "image/png"].includes(guia.archivo.type) &&
+      guia.archivo.size > 0 &&
+      guia.archivo.size <= 4 * 1024 * 1024
+    );
 
   const enviarGuiasWhatsApp = async () => {
     if (procesandoRef.current || !loteEnviable) return;
 
     if (!window.confirm(
-      "Enviar " + guias.length +
-      " guia(s) por WhatsApp?\n\n" +
-      "Modo restringido al numero autorizado de pruebas."
+      "Confirmar envio de " + guias.length +
+      " guia(s) por WhatsApp?"
     )) return;
 
     procesandoRef.current = true;
     setOcupado(true);
 
     let aceptadas = 0;
+    let duplicadas = 0;
 
     try {
+      setMensaje("Verificando clientes y disponibilidad del servicio...");
+
       for (const guia of guias) {
         const entrada = entradaPersistente(guia);
-        const anterior = consultaActual(guia);
-        const clave = clavePersistente(guia);
+        const cliente = guia.clienteConfirmado;
+        const expira = Date.parse(cliente?.identidadExpiraEn || "");
 
         if (
           !entrada ||
-          !guia.datos ||
-          anterior?.tipo !== "registro"
-        ) break;
+          !cliente ||
+          !Number.isFinite(expira) ||
+          expira <= Date.now()
+        ) {
+          setMensaje("Revisar identidad del cliente.");
+          return;
+        }
 
-        const actual =
-          await consultarAutorizacionPersistente(entrada);
+        const consulta = await consultarAutorizacionPersistente(entrada);
 
-        setConsultasPersistentes(prev => ({
+        if (
+          consulta.tipo === "registro" &&
+          consulta.intentos === 1 &&
+          !consulta.requiereConciliacion &&
+          ["aceptado", "enviado", "entregado"].includes(consulta.estado) &&
+          coincidenDatosRegistrados(consulta, {
+            cantidadBultos: guia.datos?.cantidadCajas ?? null,
+            servicio: guia.servicio,
+            ciudad: guia.datos?.ciudad || "",
+            estado: guia.datos?.estado || ""
+          })
+        ) {
+          continue;
+        }
+
+        if (
+          existeAlertaPersistente(guia) ||
+          (
+            consulta.tipo !== "sin_registro" &&
+            !(
+              consulta.tipo === "registro" &&
+              consulta.estado === "autorizado" &&
+              consulta.intentos === 0 &&
+              !consulta.requiereConciliacion &&
+              consulta.estadoImagen === "pendiente_verificacion" &&
+              coincidenDatosRegistrados(consulta, {
+                cantidadBultos: guia.datos?.cantidadCajas ?? null,
+                servicio: guia.servicio,
+                ciudad: guia.datos?.ciudad || "",
+                estado: guia.datos?.estado || ""
+              })
+            )
+          )
+        ) {
+          setMensaje("Revisar historial de la guia " + entrada.rastreo);
+          return;
+        }
+
+        const previa = await fetch(
+          "/api/guias-imagenes/enviar?idCliente=" +
+            encodeURIComponent(String(entrada.idCliente)),
+          {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store"
+          }
+        );
+
+        const estado = await previa.json();
+
+        if (
+          !previa.ok ||
+          estado.success !== true ||
+          estado.disponible !== true ||
+          estado.idCliente !== entrada.idCliente
+        ) {
+          setMensaje(
+            typeof estado.error === "string"
+              ? estado.error
+              : "Servicio no disponible."
+          );
+          return;
+        }
+      }
+
+      for (const guia of guias) {
+        const entrada = entradaPersistente(guia);
+        const clave = clavePersistente(guia);
+        const cliente = guia.clienteConfirmado;
+        const datos = guia.datos;
+
+        if (!entrada || !clave || !datos ||
+            !cliente?.identidadFirmada ||
+            !cliente.identidadExpiraEn) {
+          setMensaje("Revisar datos del cliente.");
+          return;
+        }
+
+        const coinciden = (registro: ResultadoConsultaPersistente) =>
+          coincidenDatosRegistrados(registro, {
+            cantidadBultos: datos.cantidadCajas,
+            servicio: guia.servicio,
+            ciudad: datos.ciudad,
+            estado: datos.estado
+          });
+
+        const consultar = async () => {
+          const resultado =
+            await consultarAutorizacionPersistente(entrada);
+
+          setConsultasPersistentes(prev => ({
+            ...prev,
+            [clave]: resultado
+          }));
+
+          return resultado;
+        };
+
+        setMensaje("Consultando guia " + entrada.rastreo);
+
+        let registro = await consultar();
+
+        if (
+          registro.tipo === "registro" &&
+          registro.intentos === 1 &&
+          !registro.requiereConciliacion &&
+          ["aceptado", "enviado", "entregado"].includes(registro.estado) &&
+          coinciden(registro)
+        ) {
+          resolverAlertaPersistente(guia);
+          duplicadas++;
+          continue;
+        }
+
+        if (existeAlertaPersistente(guia)) {
+          setMensaje("Guia " + entrada.rastreo +
+            ": requiere atencion de la administradora.");
+          return;
+        }
+
+        if (registro.tipo === "sin_registro") {
+          if ((!Number.isFinite(Date.parse(cliente.identidadExpiraEn)) || Date.parse(cliente.identidadExpiraEn) <= Date.now())) {
+            setMensaje("Identidad vencida. Consultar cliente nuevamente.");
+            return;
+          }
+
+          if (!marcarOperacionPersistente(guia)) {
+            setMensaje("No se pudo establecer el bloqueo.");
+            return;
+          }
+
+          setMensaje("Preparando guia " + entrada.rastreo);
+
+          const resultado = await autorizarGuiaImagen({
+            archivo: guia.archivo,
+            huella: guia.huella,
+            datos,
+            cliente: {
+              ...cliente,
+              identidadFirmada: cliente.identidadFirmada,
+              identidadExpiraEn: cliente.identidadExpiraEn
+            },
+            consentimiento: { revisionConfirmada: true }
+          });
+
+          setAutorizaciones(prev => ({
+            ...prev,
+            [guia.id]: resultado
+          }));
+
+          if (resultado.estado !== "autorizado") {
+            setMensaje(resultado.mensaje);
+            return;
+          }
+
+          registro = await consultar();
+        }
+
+        if (
+          registro.tipo !== "registro" ||
+          registro.estado !== "autorizado" ||
+          registro.intentos !== 0 ||
+          registro.requiereConciliacion ||
+          registro.estadoImagen !== "pendiente_verificacion" ||
+          !coinciden(registro)
+        ) {
+          setMensaje("Guia " + entrada.rastreo +
+            ": requiere revision.");
+          return;
+        }
+
+        bloqueosAutorizacion.current.add(guia.id);
+        setBloqueosVisuales(prev => ({
           ...prev,
-          [clave]: actual
+          [guia.id]: true
         }));
+
+        if (!marcarOperacionPersistente(guia)) return;
+
+        setMensaje("Verificando fotografia " + entrada.rastreo);
+
+        const imagen = await recuperarImagenAutorizada({
+          archivo: guia.archivo,
+          idCliente: entrada.idCliente,
+          sha256Imagen: entrada.sha256Imagen,
+          registro
+        });
+
+        if (imagen.tipo !== "disponible") {
+          setMensaje(imagen.mensaje);
+          return;
+        }
+
+        const actual = await consultar();
 
         if (
           actual.tipo !== "registro" ||
-          actual.idNotificacion !== anterior.idNotificacion ||
+          actual.idNotificacion !== registro.idNotificacion || actual.idNotificacion !== imagen.idNotificacion ||
           actual.estado !== "autorizado" ||
           actual.intentos !== 0 ||
           actual.requiereConciliacion ||
           actual.estadoImagen !== "pendiente_verificacion" ||
-          existeAlertaPersistente(guia) ||
-          !coincidenDatosRegistrados(actual, {
-            cantidadBultos: guia.datos.cantidadCajas,
-            servicio: guia.servicio,
-            ciudad: guia.datos.ciudad,
-            estado: guia.datos.estado
-          })
+          !coinciden(actual)
         ) {
-          setMensaje("Envio detenido. Revisar autorizacion.");
+          setMensaje("Autorizacion modificada. Envio detenido.");
           return;
         }
 
-        if (!marcarOperacionPersistente(guia)) {
-          setMensaje("No se pudo establecer el bloqueo.");
-          return;
-        }
-
-        setImagenesVerificadas(prev => {
-          const siguiente = { ...prev };
-          delete siguiente[clave];
-          return siguiente;
-        });
-
-        setMensaje(
-          "Enviando guia " + (aceptadas + 1) +
-          " de " + guias.length + "..."
-        );
+        setMensaje("Enviando guia " + entrada.rastreo);
 
         const respuesta = await fetch(
           "/api/guias-imagenes/enviar",
@@ -2260,9 +2354,7 @@ export default function GuiasPorImagen() {
             method: "POST",
             credentials: "same-origin",
             cache: "no-store",
-            headers: {
-              "Content-Type": "application/json"
-            },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               idNotificacion: actual.idNotificacion,
               idCliente: entrada.idCliente,
@@ -2283,22 +2375,11 @@ export default function GuiasPorImagen() {
           resultado.whatsappConfirmado !== false ||
           resultado.requiereConciliacion !== false
         ) {
-          setMensaje(
-            "Lote detenido. Consultar historial antes de repetir. " +
-            "Aceptadas: " + aceptadas
-          );
+          setMensaje("Envio detenido. Consultar historial. No reenviar.");
           return;
         }
 
-        aceptadas++;
-
-        const final =
-          await consultarAutorizacionPersistente(entrada);
-
-        setConsultasPersistentes(prev => ({
-          ...prev,
-          [clave]: final
-        }));
+        const final = await consultar();
 
         if (
           final.tipo !== "registro" ||
@@ -2312,18 +2393,16 @@ export default function GuiasPorImagen() {
         }
 
         resolverAlertaPersistente(guia);
+        aceptadas++;
       }
 
       setMensaje(
-        aceptadas + " de " + guias.length +
-        " guias aceptadas por Twilio. Entrega pendiente de confirmar."
+        aceptadas + " guias aceptadas por Twilio. Entrega pendiente de confirmar. | " +
+        duplicadas + " guias previamente procesadas."
       );
 
     } catch {
-      setMensaje(
-        "Operacion interrumpida. No reenviar sin consultar. " +
-        "Aceptadas: " + aceptadas
-      );
+      setMensaje("Operacion interrumpida. No reenviar sin consultar. Aceptadas: " + aceptadas);
     } finally {
       procesandoRef.current = false;
       setOcupado(false);
@@ -2550,7 +2629,7 @@ export default function GuiasPorImagen() {
             Identidades firmadas vigentes: {totalIdentidadesVigentes}/{guias.length}
           </p>
           <p className="mt-1 text-xs text-gray-600">
-            La identidad firmada no equivale a consentimiento ni autoriza el envio.
+            Revisa los datos antes de enviar.
           </p>
         </div>
       )}
@@ -3019,7 +3098,7 @@ export default function GuiasPorImagen() {
                           ? "Cliente vinculado localmente por ID."
                           : "Confirmacion del cliente pendiente."}
                         {" "}El telefono OCR no autoriza envios.
-                        La confirmacion no equivale a consentimiento.
+                        Cliente identificado.
                       </p>
 
                     </div>
@@ -3120,7 +3199,7 @@ export default function GuiasPorImagen() {
                         Sin autorizacion registrada.
                         {existeAlertaPersistente(guia)
                           ? " Bloqueo de seguridad activo."
-                          : " Puedes registrar el consentimiento."}
+                          : " Puedes continuar con la revision."}
                       </p>
                     )}
 
@@ -3248,7 +3327,7 @@ export default function GuiasPorImagen() {
                     ) : (
                       <fieldset disabled={ocupado || !estaRevisada(guia) || estadoIdentidadFirmada(guia) !== "vigente"} className="space-y-2">
                         <p>Requiere guia revisada, identidad vigente y foto JPG o PNG de hasta 4 MiB.</p>
-                        <p>Consentimiento consultado automaticamente por cliente.</p>
+
 
 
                         <details className="w-full rounded-lg border border-gray-200 p-2">

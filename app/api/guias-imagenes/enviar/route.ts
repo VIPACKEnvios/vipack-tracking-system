@@ -77,6 +77,78 @@ async function leerSolicitud(request: NextRequest) {
     }
 }
 
+export async function GET(request: NextRequest) {
+    if (!verificarSesionAdmin(request)) {
+        return error("Sesion requerida.", 401);
+    }
+
+    const flags = [
+        "VIPACK_GUIAS_ENVIO_ENABLED",
+        "VIPACK_GUIAS_PLANTILLA_APROBADA",
+        "VIPACK_GUIAS_MEDIA_ENABLED",
+        "VIPACK_R2_ENABLED",
+        "VIPACK_GUIAS_AUTORIZACION_ENABLED",
+        "VIPACK_GUIAS_REGISTRO_ENABLED",
+        "VIPACK_GUIAS_RECUPERACION_ENABLED",
+        "VIPACK_GUIAS_CONSULTA_ENABLED"
+    ];
+
+    if (flags.some(flag => process.env[flag] !== "true")) {
+        return error("Servicio de guias no habilitado.", 503);
+    }
+
+    const accountSid = process.env.TWILIO_ACCOUNT_SID || "";
+    const authToken = process.env.TWILIO_AUTH_TOKEN || "";
+    const remitente =
+        process.env.TWILIO_WHATSAPP_FROM ||
+        process.env.TWILIO_WHATSAPP_NUMBER || "";
+    const plantilla = process.env.VIPACK_GUIAS_CONTENT_SID || "";
+    const telefonoPrueba =
+        process.env.VIPACK_GUIAS_TELEFONO_PRUEBA || "";
+
+    if (
+        !/^AC[a-f0-9]{32}$/i.test(accountSid) ||
+        !authToken ||
+        !/^whatsapp:\+[1-9]\d{7,14}$/.test(remitente) ||
+        !/^HX[a-f0-9]{32}$/i.test(plantilla) ||
+        !/^\d{10}$/.test(telefonoPrueba)
+    ) {
+        return error("Configuracion de envio incompleta.", 503);
+    }
+
+    const idCliente = Number(
+        request.nextUrl.searchParams.get("idCliente")
+    );
+
+    if (!Number.isSafeInteger(idCliente) || idCliente <= 0) {
+        return error("Cliente invalido.", 400);
+    }
+
+    try {
+        const cliente = await verificarIdentidadExclusiva(idCliente);
+
+        if (cliente.telefono !== telefonoPrueba) {
+            return error("Cliente fuera del modo de pruebas.", 403);
+        }
+
+        if (!(await consultarConsentimientoCliente(
+            idCliente,
+            cliente.telefono
+        ))) {
+            return error("Cliente sin autorizacion vigente.", 403);
+        }
+
+        return responder({
+            success: true,
+            disponible: true,
+            idCliente
+        });
+
+    } catch {
+        return error("No se pudo verificar el cliente.", 503);
+    }
+}
+
 export async function POST(request: NextRequest) {
 
     if (!verificarSesionAdmin(request)) {
