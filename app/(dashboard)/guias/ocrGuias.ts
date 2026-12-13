@@ -190,6 +190,81 @@ async function prepararRecorteRastreo(
   }
 }
 
+async function leerCodigosPaquetexpress(
+  archivo: File
+): Promise<string[]> {
+  const { BrowserMultiFormatReader } = await import("@zxing/browser");
+  const lector = new BrowserMultiFormatReader();
+  const imagen = await createImageBitmap(archivo);
+  const resultados = new Set<string>();
+
+  try {
+    const zonas = [
+      { x: 0, y: 0.14, w: 0.53, h: 0.11, giro: false },
+      { x: 0.81, y: 0.53, w: 0.16, h: 0.38, giro: true },
+    ];
+
+    for (const zona of zonas) {
+      const x = Math.floor(imagen.width * zona.x);
+      const y = Math.floor(imagen.height * zona.y);
+      const w = Math.ceil(imagen.width * zona.w);
+      const h = Math.ceil(imagen.height * zona.h);
+
+      for (const escala of [1, 2, 3]) {
+        const canvas = document.createElement("canvas");
+
+        canvas.width = (zona.giro ? h : w) * escala + 80;
+        canvas.height = (zona.giro ? w : h) * escala + 80;
+
+        const ctx = canvas.getContext("2d");
+
+        if (!ctx) continue;
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.translate(40, 40);
+
+        if (zona.giro) {
+          ctx.translate(h * escala, 0);
+          ctx.rotate(Math.PI / 2);
+        }
+
+        ctx.imageSmoothingEnabled = false;
+
+        ctx.drawImage(
+          imagen,
+          x, y, w, h,
+          0, 0, w * escala, h * escala
+        );
+
+        try {
+          const resultado = lector.decodeFromCanvas(canvas);
+          const codigo = resultado.getText().trim();
+
+          if (codigo) {
+            resultados.add(codigo);
+
+            console.info("[VIPACK OCR BARCODE]", {
+              zona: zona.giro ? "vertical" : "horizontal",
+              codigo,
+              formato: resultado.getBarcodeFormat(),
+              escala,
+            });
+
+            break;
+          }
+        } catch {
+          // Continuar con la siguiente escala.
+        }
+      }
+    }
+
+    return [...resultados];
+  } finally {
+    imagen.close();
+  }
+}
+
 export async function crearMotorOCR(
   progreso: (porcentaje: number, estado: string) => void
 ) {
@@ -281,6 +356,17 @@ export async function crearMotorOCR(
         detectarPaqueteria(mejor.data.text) === "Paquetexpress"
       ) {
         const candidatos = new Set<string>();
+
+        try {
+          const codigos = await leerCodigosPaquetexpress(archivo);
+
+          console.info("[VIPACK OCR BARCODE RESULTADO]", {
+            cantidad: codigos.length,
+            codigos,
+          });
+        } catch {
+          console.warn("[VIPACK OCR BARCODE] Lectura no disponible.");
+        }
 
         for (const texto of lecturas) {
           for (const m of texto.toUpperCase().matchAll(
