@@ -151,10 +151,10 @@ async function prepararRecorteRastreo(
   const imagen = await createImageBitmap(archivo);
 
   try {
-    const x = Math.floor(imagen.width * 0.635);
-    const y = Math.floor(imagen.height * 0.087);
-    const ancho = Math.floor(imagen.width * 0.35);
-    const alto = Math.ceil(imagen.height * 0.029);
+    const x = Math.floor(imagen.width * 0.615);
+    const y = Math.floor(imagen.height * 0.080);
+    const ancho = Math.floor(imagen.width * 0.365);
+    const alto = Math.ceil(imagen.height * 0.048);
 
     const canvas = document.createElement("canvas");
 
@@ -297,11 +297,19 @@ export async function crearMotorOCR(
             const recorte = await prepararRecorteRastreo(archivo);
 
             await worker.setParameters({
-              tessedit_pageseg_mode: PSM.SINGLE_LINE,
+              tessedit_pageseg_mode: PSM.SPARSE_TEXT,
               tessedit_char_whitelist: "0123456789",
             });
 
             const resultadoRastreo = await worker.recognize(recorte);
+
+            console.info("[VIPACK OCR RASTREO]", {
+              confianza: resultadoRastreo.data.confidence,
+              digitos: resultadoRastreo.data.text.replace(/\D/g, "").length,
+              lecturaValida: /^\d{12}$/.test(
+                resultadoRastreo.data.text.replace(/\s+/g, "")
+              ),
+            });
             const numero = resultadoRastreo.data.text
               .replace(/\s+/g, "");
 
