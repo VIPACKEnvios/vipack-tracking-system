@@ -145,6 +145,51 @@ async function prepararImagenOCR(
   }
 }
 
+async function prepararRecorteRastreo(
+  archivo: File
+): Promise<Blob> {
+  const imagen = await createImageBitmap(archivo);
+
+  try {
+    const x = Math.floor(imagen.width * 0.635);
+    const y = Math.floor(imagen.height * 0.087);
+    const ancho = Math.floor(imagen.width * 0.35);
+    const alto = Math.ceil(imagen.height * 0.029);
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = 1200;
+    canvas.height = Math.round(1200 * alto / ancho) + 40;
+
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) {
+      throw new Error("No se pudo preparar el rastreo.");
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    ctx.drawImage(
+      imagen,
+      x, y, ancho, alto,
+      20, 20, canvas.width - 40, canvas.height - 40
+    );
+
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("Recorte no disponible."));
+      }, "image/png");
+    });
+  } finally {
+    imagen.close();
+  }
+}
+
 export async function crearMotorOCR(
   progreso: (porcentaje: number, estado: string) => void
 ) {
@@ -224,6 +269,69 @@ export async function crearMotorOCR(
         optimizada.data.confidence > mejor.data.confidence
       ) {
         mejor = optimizada;
+      }
+
+      const lecturas = [
+        original.data.text,
+        ampliada.data.text,
+        optimizada.data.text,
+      ];
+
+      if (
+        detectarPaqueteria(mejor.data.text) === "Paquetexpress"
+      ) {
+        const candidatos = new Set<string>();
+
+        for (const texto of lecturas) {
+          for (const m of texto.toUpperCase().matchAll(
+            /\bRASTREO\s*:?\s*(\d{12})\b/g
+          )) {
+            candidatos.add(m[1]);
+          }
+        }
+
+        if (candidatos.size === 0) {
+          etapa = "Lectura especializada de rastreo";
+
+          try {
+            const recorte = await prepararRecorteRastreo(archivo);
+
+            await worker.setParameters({
+              tessedit_pageseg_mode: PSM.SINGLE_LINE,
+              tessedit_char_whitelist: "0123456789",
+            });
+
+            const resultadoRastreo = await worker.recognize(recorte);
+            const numero = resultadoRastreo.data.text
+              .replace(/\s+/g, "");
+
+            if (
+              /^\d{12}$/.test(numero) &&
+              resultadoRastreo.data.confidence >= 80
+            ) {
+              candidatos.add(numero);
+            }
+          } catch {
+            console.warn("[VIPACK OCR] Recorte no disponible.");
+          } finally {
+            await worker.setParameters({
+              tessedit_char_whitelist: "",
+              tessedit_pageseg_mode: PSM.AUTO,
+            });
+          }
+        }
+
+        if (candidatos.size === 1) {
+          const rastreo = [...candidatos][0];
+
+          mejor.data.text =
+            `RASTREO: ${rastreo}\n` + mejor.data.text;
+        } else if (candidatos.size > 1) {
+          mejor.data.text = mejor.data.text.replace(
+            /\bRASTREO\s*:?\s*\d{12}\b/gi,
+            "RASTREO PENDIENTE DE REVISION"
+          );
+        }
       }
 
       console.info("[VIPACK OCR]", {

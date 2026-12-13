@@ -236,7 +236,6 @@ export async function POST(request: Request) {
     const estadoAnterior = String(envio.estatus_actual || "").trim();
     const cambioEstado = estadoNuevo !== estadoAnterior;
     const ahora = new Date().toISOString();
-    const esEntregado = estadoNuevo === "Entregado";
 
     const estadoManualProtegido =
   ["En reparto", "Entregado"].includes(estadoAnterior);
@@ -417,10 +416,7 @@ if (esPaquetexpress) {
         .from("envios")
         .update({
           ultimo_estado_enviado: estadoNuevo,
-          ultimo_whatsapp: `Actualización enviada: ${estadoNuevo}`,
-          whatsapp_entregado: esEntregado
-            ? true
-            : Boolean(envio.whatsapp_entregado),
+          ultimo_whatsapp: `Solicitado a Twilio: ${estadoNuevo}`,
         })
         .eq("id", envio.id);
 

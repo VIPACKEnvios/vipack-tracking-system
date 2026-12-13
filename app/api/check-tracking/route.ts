@@ -684,15 +684,8 @@ export async function GET() {
                     statusTraducido,
 
                   ultimo_whatsapp:
-                    `Actualización enviada: ${statusTraducido}`,
+                    `Solicitado a Twilio: ${statusTraducido}`,
 
-                  whatsapp_entregado:
-                    esEntregado
-                      ? true
-                      : Boolean(
-                          envio
-                            .whatsapp_entregado
-                        ),
                 }
               );
             } catch (
