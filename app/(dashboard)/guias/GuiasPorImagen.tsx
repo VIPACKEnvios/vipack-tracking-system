@@ -3169,7 +3169,7 @@ export default function GuiasPorImagen() {
 
                     <p className="hidden">Autorizacion persistente</p>
 
-                    <details className="w-full rounded-lg border border-gray-200 p-2">
+                    <details hidden className="hidden">
   <summary className="cursor-pointer text-xs text-gray-500">
     Opciones avanzadas: Consultar autorizacion anterior
   </summary>
@@ -3328,7 +3328,7 @@ export default function GuiasPorImagen() {
 
 
 
-                        <details className="w-full rounded-lg border border-gray-200 p-2">
+                        <details hidden className="hidden">
   <summary className="cursor-pointer text-xs text-gray-500">
     Opciones avanzadas: Preparar guia
   </summary>
@@ -3507,7 +3507,7 @@ export default function GuiasPorImagen() {
       )}
 
       <div className="mt-5 flex flex-wrap gap-3">
-        <details className="w-full rounded-lg border border-gray-200 p-2">
+        <details hidden className="hidden">
   <summary className="cursor-pointer text-xs text-gray-500">
     Opciones avanzadas: Extraer datos
   </summary>
@@ -3532,7 +3532,7 @@ export default function GuiasPorImagen() {
           Generar Excel
         </button>
 
-        <details className="w-full rounded-lg border border-gray-200 p-2">
+        <details hidden className="hidden">
   <summary className="cursor-pointer text-xs text-gray-500">
     Opciones avanzadas: Consultar todas las guias
   </summary>
@@ -3548,7 +3548,7 @@ export default function GuiasPorImagen() {
   </div>
 </details>
 
-<details className="w-full rounded-lg border border-gray-200 p-2">
+<details hidden className="hidden">
   <summary className="cursor-pointer text-xs text-gray-500">
     Opciones avanzadas: Preparar todas las guias
   </summary>
@@ -3563,7 +3563,7 @@ export default function GuiasPorImagen() {
 </button>
   </div>
 </details>
-<details className="w-full rounded-lg border border-gray-200 p-2">
+<details hidden className="hidden">
   <summary className="cursor-pointer text-xs text-gray-500">
     Opciones avanzadas: Verificar todas las fotografias
   </summary>
@@ -3587,6 +3587,16 @@ export default function GuiasPorImagen() {
         >
           Enviar guías por WhatsApp
         </button>
+
+{mensaje && (
+    <div
+        role="status"
+        aria-live="polite"
+        className="mt-3 w-full rounded-lg border border-blue-300 bg-blue-50 p-4 text-sm font-semibold text-blue-950"
+    >
+        {mensaje}
+    </div>
+)}
       </div>
 
       <p className="mt-3 text-xs text-gray-500">
