@@ -26,6 +26,7 @@ type BorradorCotizacion = {
   enviarAereo: boolean;
   enviarTerrestre: boolean;
   enviarDHLExpress?: boolean;
+  zonaExtendida?: boolean;
   observaciones: string;
   guardadoEn: string;
 };
@@ -43,6 +44,8 @@ type ClienteBusqueda = {
   nombre: string;
   telefono: string;
 };
+
+const RECARGO_ZONA_EXTENDIDA = 250;
 
 const TARIFAS: Tarifa[] = [
   { tipo: "Terrestre", peso_min: 2, peso_max: 5, precio: 650 },
@@ -183,6 +186,7 @@ export default function CotizacionesPage() {
   const [enviarTerrestre, setEnviarTerrestre] =
     useState(true);
   const [enviarDHLExpress, setEnviarDHLExpress] = useState(false);
+  const [zonaExtendida, setZonaExtendida] = useState(false);
   const [observaciones, setObservaciones] =
     useState("");
 
@@ -529,63 +533,42 @@ export default function CotizacionesPage() {
   ]);
 
   useEffect(() => {
-    try {
-      const guardado =
-        window.localStorage.getItem(
+    const temporizador = window.setTimeout(() => {
+      try {
+        const guardado = window.localStorage.getItem(
           CLAVE_BORRADOR_COTIZACION
         );
 
-      if (guardado) {
-        const borrador =
-          JSON.parse(
-            guardado
-          ) as BorradorCotizacion;
+        if (guardado) {
+          const borrador = JSON.parse(guardado) as BorradorCotizacion;
 
-        setCliente(
-          borrador.cliente || ""
+          setCliente(borrador.cliente || "");
+          setTelefono(borrador.telefono || "");
+          setCajas(
+            Array.isArray(borrador.cajas) && borrador.cajas.length > 0
+              ? borrador.cajas
+              : [CAJA_INICIAL]
+          );
+
+          setEnviarAereo(borrador.enviarAereo ?? true);
+          setEnviarTerrestre(borrador.enviarTerrestre ?? true);
+          setEnviarDHLExpress(borrador.enviarDHLExpress ?? false);
+          setZonaExtendida(borrador.zonaExtendida === true);
+          setObservaciones(borrador.observaciones || "");
+          setUltimoGuardado(borrador.guardadoEn || null);
+          setBorradorRestaurado(true);
+        }
+      } catch (error) {
+        console.error(
+          "No fue posible restaurar el borrador de cotizacion:",
+          error
         );
-        setTelefono(
-          borrador.telefono || ""
-        );
-        setCajas(
-          Array.isArray(
-            borrador.cajas
-          ) &&
-            borrador.cajas.length >
-              0
-            ? borrador.cajas
-            : [CAJA_INICIAL]
-        );
-        setEnviarAereo(
-          borrador.enviarAereo ??
-            true
-        );
-        setEnviarTerrestre(
-          borrador.enviarTerrestre ??
-            true
-        );
-        setEnviarDHLExpress(borrador.enviarDHLExpress ?? false);
-        setObservaciones(
-          borrador.observaciones ||
-            ""
-        );
-        setUltimoGuardado(
-          borrador.guardadoEn ||
-            null
-        );
-        setBorradorRestaurado(
-          true
-        );
+      } finally {
+        borradorHidratado.current = true;
       }
-    } catch (error) {
-      console.error(
-        "No fue posible restaurar el borrador de cotización:",
-        error
-      );
-    } finally {
-      borradorHidratado.current =
-        true;
-    }
+    }, 0);
+
+    return () => window.clearTimeout(temporizador);
   }, []);
 
   useEffect(() => {
@@ -609,6 +592,7 @@ export default function CotizacionesPage() {
               enviarAereo,
               enviarTerrestre,
               enviarDHLExpress,
+              zonaExtendida,
               observaciones,
               guardadoEn,
             };
@@ -642,6 +626,7 @@ export default function CotizacionesPage() {
     enviarAereo,
     enviarTerrestre,
     enviarDHLExpress,
+    zonaExtendida,
     observaciones,
   ]);
 
@@ -732,6 +717,33 @@ export default function CotizacionesPage() {
       };
     });
 
+    // Zona extendida: un solo recargo por envio y servicio.
+    // Se integra en la primera caja para conservar el desglose.
+    if (zonaExtendida && detalle.length > 0) {
+      const primera = detalle[0];
+
+      if (primera.tarifaAerea && detalle.every((caja) => caja.tarifaAerea)) {
+        primera.tarifaAerea = {
+          ...primera.tarifaAerea,
+          precio: primera.tarifaAerea.precio + RECARGO_ZONA_EXTENDIDA,
+        };
+      }
+
+      if (primera.tarifaTerrestre && detalle.every((caja) => caja.tarifaTerrestre)) {
+        primera.tarifaTerrestre = {
+          ...primera.tarifaTerrestre,
+          precio: primera.tarifaTerrestre.precio + RECARGO_ZONA_EXTENDIDA,
+        };
+      }
+
+      if (primera.tarifaDHLExpress && detalle.every((caja) => caja.tarifaDHLExpress)) {
+        primera.tarifaDHLExpress = {
+          ...primera.tarifaDHLExpress,
+          precio: primera.tarifaDHLExpress.precio + RECARGO_ZONA_EXTENDIDA,
+        };
+      }
+    }
+
     const totalAereo = detalle.reduce(
       (total, caja) =>
         total + (caja.tarifaAerea?.precio || 0),
@@ -784,7 +796,7 @@ export default function CotizacionesPage() {
       pesoCobrableTotal,
       cajasSinTarifa,
     };
-  }, [cajas, enviarAereo, enviarTerrestre, enviarDHLExpress]);
+  }, [cajas, enviarAereo, enviarTerrestre, enviarDHLExpress, zonaExtendida]);
 
   function agregarCaja() {
     setCajas((actuales) => [
@@ -835,6 +847,7 @@ export default function CotizacionesPage() {
     setEnviarAereo(true);
     setEnviarTerrestre(true);
     setEnviarDHLExpress(false);
+    setZonaExtendida(false);
     setObservaciones("");
     setBorradorRestaurado(
       false
@@ -1570,6 +1583,23 @@ export default function CotizacionesPage() {
                    sin tarifa para alguno de los servicios seleccionados. Para DHL Express verifica medidas (máximo 60 cm por lado), peso real (máximo 50 kg) y peso cobrable (máximo 50 kg).
                 </div>
               )}
+
+              <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-300 bg-slate-50 p-3">
+                <div>
+                  <p className="font-black text-slate-900">
+                    Zona extendida (+$250 MXN)
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Uso interno
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={zonaExtendida}
+                  onChange={(e) => setZonaExtendida(e.target.checked)}
+                  className="h-5 w-5 accent-blue-700"
+                />
+              </label>
 
               <label className="mt-3 block sm:mt-4">
                 <span className="mb-1.5 block text-xs font-bold text-slate-700 sm:mb-2 sm:text-sm">
