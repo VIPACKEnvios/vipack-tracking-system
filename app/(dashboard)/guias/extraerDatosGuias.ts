@@ -247,20 +247,26 @@ function extraerPaquetexpress(
   return datos;
 }
 
-function extraerCastores(
-  texto: string
-): DatosGuia {
+function extraerCastores(texto: string): DatosGuia {
   const datos = crearDatos("Castores");
-
   const lineas = obtenerLineas(texto);
 
-  const candidatos = [
-    ...new Set(
-      lineas.filter(
-        (linea) => /^\d{11}$/.test(linea)
-      )
-    ),
-  ];
+  // Talon: aceptar encabezado y numero en la misma linea
+  // o en la linea inmediatamente posterior.
+  const talones = [...new Set(
+    Array.from(
+      texto.matchAll(
+        /\b(?:NUMERO\s+DE\s+)?TAL[O0]N\s*[:.]?\s*(\d{11})\b/g
+      ),
+      m => m[1]
+    )
+  )];
+
+  const aislados = [...new Set(
+    lineas.filter(linea => /^\d{11}$/.test(linea))
+  )];
+
+  const candidatos = [...new Set([...talones, ...aislados])];
 
   if (candidatos.length === 1) {
     datos.rastreo = candidatos[0];
@@ -270,77 +276,227 @@ function extraerCastores(
     );
   }
 
-  datos.codigoPostal = capturar(
+  datos.fechaEnvio = fechaCastores(texto);
+
+  // Limitar la lectura al bloque del destinatario.
+  const bloque = capturar(
     texto,
+    /\bDESTINATARIO[ \t]*:?[ \t]*([\s\S]*?)(?=\b(?:CONTENIDO|NUMERO\s+DE\s+TAL[O0]N|TOTAL\s+DE\s+BULTOS|REMITENTE)\b|$)/
+  );
+
+  const domicilio = obtenerLineas(bloque);
+  const nombre = domicilio
+    .slice(0, 10)
+    .filter(linea =>
+      /^[A-Z]{2,}(?:[ \t]+[A-Z]{2,}){2,7}$/.test(linea) &&
+      !/\b(?:REMITENTE|DESTINATARIO|CONTENIDO|ENTREGA|BULTOS|DESTINO|TALON|CALLE|AVENIDA)\b/.test(linea)
+    )[0] ?? "";
+
+  if (
+    /^[A-Z]+(?:[ \t]+[A-Z]+){1,8}$/.test(nombre) &&
+    !/\b(?:ENTREGA|REMISION|DESTINO|BULTOS)\b/.test(nombre)
+  ) {
+    datos.destinatario = nombre;
+  }
+
+  datos.codigoPostal = capturar(
+    bloque,
     /\bC\.?\s*P\.?\s*:?\s*(\d{5})\b/
   );
 
-  datos.fechaEnvio = fechaCastores(texto);
-
-  const indice = lineas.findIndex(
-    (linea) => /^DESTINATARIO\s*:?$/.test(linea)
+  const indiceCP = domicilio.findIndex(
+    linea => /^C\.?\s*P\.?\s*:?\s*\d{5}/.test(linea)
   );
 
-  if (indice >= 0) {
-    const nombre = lineas[indice + 1] ?? "";
+  if (indiceCP >= 2) {
+    datos.direccion = domicilio[1] ?? "";
+  }
 
-    if (/^[A-Z]+(?:\s+[A-Z]+){1,8}$/.test(nombre)) {
-      datos.destinatario = nombre;
-    }
+  if (indiceCP === 3) {
+    datos.colonia = domicilio[2] ?? "";
+  }
 
-    const posiblesDatos = lineas.slice(indice + 2);
+  datos.telefono = capturar(
+    bloque,
+    /\b(?:TEL|TELEFONO)\s*[:.]?\s*(\d{10})\b/
+  );
 
-    const indiceCP = posiblesDatos.findIndex(
-      (linea) => /^C\.?\s*P\.?/.test(linea)
+  // Estados de Mexico: sin destinos fijos.
+  const estados = [
+    "BAJA CALIFORNIA SUR",
+    "BAJA CALIFORNIA",
+    "COAHUILA DE ZARAGOZA",
+    "VERACRUZ DE IGNACIO DE LA LLAVE",
+    "MICHOACAN DE OCAMPO",
+    "QUERETARO DE ARTEAGA",
+    "ESTADO DE MEXICO",
+    "CIUDAD DE MEXICO",
+    "SAN LUIS POTOSI",
+    "QUINTANA ROO",
+    "NUEVO LEON",
+    "AGUASCALIENTES",
+    "CAMPECHE",
+    "CHIAPAS",
+    "CHIHUAHUA",
+    "COAHUILA",
+    "COLIMA",
+    "DURANGO",
+    "GUANAJUATO",
+    "GUERRERO",
+    "HIDALGO",
+    "JALISCO",
+    "MEXICO",
+    "MICHOACAN",
+    "MORELOS",
+    "NAYARIT",
+    "OAXACA",
+    "PUEBLA",
+    "QUERETARO",
+    "SINALOA",
+    "SONORA",
+    "TABASCO",
+    "TAMAULIPAS",
+    "TLAXCALA",
+    "VERACRUZ",
+    "YUCATAN",
+    "ZACATECAS",
+    "CDMX"
+  ];
+
+  const encabezado = texto.split(
+    /\bREMITENTE\b|\bDESTINATARIO\b/
+  )[0];
+
+  const destinos = obtenerLineas(encabezado)
+    .map(linea => linea.replace(/^DESTINO\s*:?\s*/, ""))
+    .filter(linea =>
+      !/\b(?:CASTORES|SUCURSAL|ORIGEN)\b/.test(linea)
     );
 
-    const domicilio = indiceCP >= 0
-      ? posiblesDatos.slice(0, indiceCP)
-      : [];
+  for (let i = 0; i < destinos.length; i++) {
+    const linea = destinos[i];
 
-    if (
-      domicilio.length === 2 &&
-      domicilio.every(
-        (linea) => /^[A-Z0-9 .,#/-]+$/.test(linea)
-      ) &&
-      domicilio[0].split(/\s+/).length >= 2
-    ) {
-      datos.direccion = domicilio[0];
-      datos.colonia = domicilio[1];
+    for (const estado of estados) {
+      if (linea.endsWith(" " + estado)) {
+        const ciudad = linea.slice(
+          0, -(estado.length + 1)
+        ).trim();
+
+        if (/^[A-Z ]{3,80}$/.test(ciudad)) {
+          datos.ciudad = ciudad;
+          datos.estado = estado;
+          break;
+        }
+      }
+
+      if (linea === estado && i > 0) {
+        const ciudad = destinos[i - 1];
+
+        if (/^[A-Z ]{3,80}$/.test(ciudad)) {
+          datos.ciudad = ciudad;
+          datos.estado = estado;
+          break;
+        }
+      }
+    }
+
+    if (datos.ciudad) break;
+  }
+
+  // Admitir estado antes de ciudad cuando el OCR
+  // altera el orden visual de las columnas.
+  if (!datos.ciudad) {
+    for (let i = 0; i < destinos.length - 1; i++) {
+      const estado = destinos[i];
+
+      if (!estados.includes(estado)) continue;
+
+      const ciudad = destinos[i + 1]
+        .replace(/^[A-Z]\s+/, "")
+        .trim();
+
+      if (
+        /^[A-Z]{3,}(?:\s+[A-Z]{2,}){0,7}$/.test(ciudad) &&
+        !estados.includes(ciudad)
+      ) {
+        datos.estado = estado;
+        datos.ciudad = ciudad;
+        break;
+      }
     }
   }
 
-  const destino = capturar(
-    texto,
-    /\(([A-Z ]+)\s+PUEBLA\)/
-  );
+  // Compatibilidad con destinos entre parentesis.
+  if (!datos.ciudad) {
+    for (const estado of estados) {
+      const expresion = new RegExp(
+        "\\(([A-Z ]+)\\s+" + estado + "\\)"
+      );
 
-  if (destino) {
-    datos.ciudad = destino;
-    datos.estado = "PUEBLA";
-  } else {
-    const destinoEtiqueta = lineas.find(
-      (linea) =>
-        /^SAN JUAN BAUTISTA TUXTEPEC$/.test(linea)
-    );
+      const ciudad = capturar(encabezado, expresion);
 
-    if (destinoEtiqueta) {
-      datos.ciudad = destinoEtiqueta;
+      if (ciudad) {
+        datos.ciudad = ciudad;
+        datos.estado = estado;
+        break;
+      }
     }
   }
 
-  const cantidad = capturar(
-    texto,
-    /(?:^|\n)\s*(\d{1,3})\s+ROPA\b/
+  // Tabla de bultos: numero de pieza y total.
+  const tablas = Array.from(
+    texto.matchAll(
+      /\bTOTAL\s+DE\s+BULTOS[ \t]*:?[ \t]*\n?[ \t]*([1-9]\d{0,2})[ \t|/]+([1-9]\d{0,2})\b/g
+    )
   );
 
-  if (cantidad && Number(cantidad) > 0) {
-    datos.cantidadCajas = Number(cantidad);
+  const totales = [...new Set(
+    tablas
+      .filter(m => Number(m[1]) <= Number(m[2]))
+      .map(m => Number(m[2]))
+  )];
 
+  if (totales.length === 1) {
+    datos.cantidadCajas = totales[0];
+  } else if (totales.length > 1) {
     datos.advertencias.push(
-      "Confirmar cantidad de bultos reconocida."
+      "Totales de bultos contradictorios."
     );
   }
+
+  // Respaldo para etiquetas anteriores.
+  if (tablas.length === 0) {
+    const cantidad = capturar(
+      texto,
+      /(?:^|\n)\s*([1-9]\d{0,2})\s+ROPA\b/
+    );
+
+    if (cantidad) {
+      datos.cantidadCajas = Number(cantidad);
+    }
+  }
+
+  // Respaldo por contenido cuando la tabla de bultos
+  // no pudo ser reconocida.
+  if (datos.cantidadCajas === null && tablas.length === 0) {
+    const partidas = Array.from(
+      texto.matchAll(
+        /(?:^|\n)[ \t]*([1-9]\d{0,2})[ \t]+(?:HIGIENE PERSONAL|ROPA|CALZADO|JUGUETES|MERCANCIA|ARTICULOS|TEXTILES|ACCESORIOS)\b/g
+      ),
+      m => Number(m[1])
+    );
+
+    if (partidas.length === 1) {
+      datos.cantidadCajas = partidas[0];
+      datos.advertencias.push(
+        "Cantidad obtenida del contenido; confirmar total de bultos."
+      );
+    }
+  }
+
+  datos.advertencias.push(
+    "Confirmar cantidad de bultos contra la fotografia."
+  );
 
   datos.advertencias.push(
     "Verificar domicilio y telefono en el ERP."

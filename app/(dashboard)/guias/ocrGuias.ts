@@ -1,3 +1,4 @@
+import { extraerDatosGuia } from "./extraerDatosGuias";
 import { createWorker, OEM, PSM } from "tesseract.js";
 
 export type ResultadoOCR = {
@@ -140,6 +141,107 @@ async function prepararImagenOCR(
         }
       }, "image/png");
     });
+  } finally {
+    imagen.close();
+  }
+}
+
+async function prepararRecorteEtiqueta(
+  archivo: File
+): Promise<Blob | null> {
+  const imagen = await createImageBitmap(archivo);
+
+  try {
+    const w = imagen.width;
+    const h = imagen.height;
+
+    const detector = document.createElement("canvas");
+    detector.width = w;
+    detector.height = h;
+
+    const dc = detector.getContext("2d", {
+      willReadFrequently: true
+    });
+
+    if (!dc) return null;
+
+    dc.fillStyle = "#ffffff";
+    dc.fillRect(0, 0, w, h);
+    dc.drawImage(imagen, 0, 0);
+
+    const pixeles = dc.getImageData(0, 0, w, h).data;
+
+    const izquierda = Math.floor(w * 0.03);
+    const derecha = Math.ceil(w * 0.97);
+
+    let primera = -1;
+    let ultima = -1;
+
+    for (let y = 0; y < h; y++) {
+      let negros = 0;
+
+      for (let x = izquierda; x < derecha; x++) {
+        const i = (y * w + x) * 4;
+
+        const gris =
+          pixeles[i] * 0.299 +
+          pixeles[i + 1] * 0.587 +
+          pixeles[i + 2] * 0.114;
+
+        if (gris < 150) negros++;
+      }
+
+      const densidad = negros / (derecha - izquierda);
+
+      if (densidad > 0.015) {
+        if (primera < 0) primera = y;
+        ultima = y;
+      }
+    }
+
+    if (primera < 0 || ultima <= primera) return null;
+
+    const margen = Math.ceil(h * 0.025);
+
+    const inicio = Math.max(0, primera - margen);
+    const fin = Math.min(h, ultima + margen + 1);
+    const alto = fin - inicio;
+
+    if (
+      alto >= h * 0.85 ||
+      alto < h * 0.10
+    ) {
+      return null;
+    }
+
+    const escala = Math.min(6, 2400 / w);
+
+    const canvas = document.createElement("canvas");
+
+    canvas.width = Math.round(w * escala) + 40;
+    canvas.height = Math.round(alto * escala) + 40;
+
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) return null;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
+    ctx.drawImage(
+      imagen,
+      0, inicio, w, alto,
+      20, 20,
+      Math.round(w * escala),
+      Math.round(alto * escala)
+    );
+
+    return await new Promise<Blob | null>(
+      resolve => canvas.toBlob(resolve, "image/png")
+    );
   } finally {
     imagen.close();
   }
@@ -492,6 +594,25 @@ async function leerCodigosPaquetexpress(
   }
 }
 
+function puntuarLecturaCastores(
+  texto: string,
+  confianza: number
+): number {
+  const datos = extraerDatosGuia(texto, "Castores");
+
+  let puntos = confianza * 0.20;
+
+  if (datos.rastreo) puntos += 35;
+  if (datos.destinatario) puntos += 30;
+  if (datos.cantidadCajas !== null) puntos += 20;
+  if (datos.ciudad) puntos += 15;
+  if (datos.estado) puntos += 10;
+  if (datos.codigoPostal) puntos += 10;
+  if (datos.fechaEnvio) puntos += 10;
+
+  return puntos;
+}
+
 export async function crearMotorOCR(
   progreso: (porcentaje: number, estado: string) => void
 ) {
@@ -571,6 +692,86 @@ export async function crearMotorOCR(
         optimizada.data.confidence > mejor.data.confidence
       ) {
         mejor = optimizada;
+      }
+
+      const opcionesCastores = [
+        original,
+        ampliada,
+        optimizada,
+      ];
+
+      const detectadoCastores = opcionesCastores.some(
+        lectura =>
+          detectarPaqueteria(lectura.data.text) === "Castores"
+      );
+
+      const detectadoPaquetexpress = opcionesCastores.some(
+        lectura =>
+          detectarPaqueteria(lectura.data.text) === "Paquetexpress"
+      );
+
+      if (!detectadoPaquetexpress) {
+        try {
+          etapa = "Lectura adicional - Etiqueta ampliada";
+
+          const recorte = await prepararRecorteEtiqueta(archivo);
+
+          if (recorte) {
+            for (const modo of [
+              PSM.AUTO,
+              PSM.SINGLE_BLOCK,
+              PSM.SPARSE_TEXT,
+            ]) {
+              await worker.setParameters({
+                tessedit_pageseg_mode: modo,
+                tessedit_char_whitelist: "",
+              });
+
+              const lectura = await worker.recognize(recorte);
+
+              opcionesCastores.push(lectura);
+            }
+          }
+
+          const esCastores =
+            detectadoCastores ||
+            opcionesCastores.some(
+              lectura =>
+                detectarPaqueteria(lectura.data.text) === "Castores"
+            );
+
+          if (esCastores) {
+            const candidatas = opcionesCastores.filter(
+              lectura =>
+                detectarPaqueteria(lectura.data.text) === "Castores"
+            );
+
+            candidatas.sort(
+              (a, b) =>
+                puntuarLecturaCastores(
+                  b.data.text,
+                  b.data.confidence
+                ) -
+                puntuarLecturaCastores(
+                  a.data.text,
+                  a.data.confidence
+                )
+            );
+
+            if (candidatas.length > 0) {
+              mejor = candidatas[0];
+            }
+          }
+        } catch {
+          console.warn(
+            "[VIPACK OCR] Lectura adicional no disponible."
+          );
+        } finally {
+          await worker.setParameters({
+            tessedit_pageseg_mode: PSM.AUTO,
+            tessedit_char_whitelist: "",
+          });
+        }
       }
 
       const lecturas = [
