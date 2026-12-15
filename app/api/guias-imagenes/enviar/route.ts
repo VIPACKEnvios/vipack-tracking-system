@@ -1,4 +1,4 @@
-import { consultarConsentimientoCliente } from "@/lib/guias-imagenes-consentimiento";
+import { existeRestriccionWhatsAppGuia } from "@/lib/guias-imagenes-restricciones";
 import { NextRequest, NextResponse } from "next/server";
 import twilio from "twilio";
 
@@ -131,11 +131,11 @@ export async function GET(request: NextRequest) {
             return error("Cliente fuera del modo de pruebas.", 403);
         }
 
-        if (!(await consultarConsentimientoCliente(
+        if ((await existeRestriccionWhatsAppGuia(
             idCliente,
             cliente.telefono
         ))) {
-            return error("Cliente sin autorizacion vigente.", 403);
+            return error("El destinatario tiene una restriccion de WhatsApp.", 403);
         }
 
         return responder({
@@ -296,12 +296,12 @@ export async function POST(request: NextRequest) {
 
         const guia = consulta.data[0];
 
-        if (!(await consultarConsentimientoCliente(
+        if ((await existeRestriccionWhatsAppGuia(
             idCliente,
             cliente.telefono
         ))) {
             return error(
-                "La clienta requiere autorizacion de WhatsApp.",
+                "El destinatario tiene una restriccion de WhatsApp.",
                 403
             );
         }
@@ -488,11 +488,11 @@ export async function POST(request: NextRequest) {
             return error("Datos de plantilla invalidos.", 409, !guardado);
         }
 
-        if (!(await consultarConsentimientoCliente(
+        if ((await existeRestriccionWhatsAppGuia(
             idCliente,
             identidadFinal.telefono
         ))) {
-            throw new Error("Consentimiento vigente requerido.");
+            throw new Error("Restriccion de WhatsApp registrada.");
         }
 
         const client = twilio(accountSid, authToken, {

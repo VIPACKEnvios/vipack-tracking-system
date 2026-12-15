@@ -364,7 +364,7 @@ export async function POST(
             expiraEn: new Date(
                 expira * 1000
             ).toISOString(),
-            requiereConsentimiento: true,
+            requiereRevisionAdministrativa: true,
             requiereVerificacionIdentidad: true,
             autorizacionRegistrada: false
         });

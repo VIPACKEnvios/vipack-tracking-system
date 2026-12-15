@@ -3193,7 +3193,7 @@ export default function GuiasPorImagen() {
 
                     {consultaActual(guia)?.tipo === "sin_registro" && (
                       <p className="rounded-lg bg-white p-2 text-gray-700">
-                        Sin autorizacion registrada.
+                        Pendiente de revision administrativa.
                         {existeAlertaPersistente(guia)
                           ? " Bloqueo de seguridad activo."
                           : " Puedes continuar con la revision."}
@@ -3600,7 +3600,7 @@ export default function GuiasPorImagen() {
 
       <p className="mt-3 text-xs text-gray-500">
         OCR local activo. Excel disponible para lotes revisados
-        y vinculados. WhatsApp disponible para clientas con consentimiento vigente.
+        y vinculados. WhatsApp disponible para guias revisadas y vinculadas.
       </p>
 
       {vistaActiva && (

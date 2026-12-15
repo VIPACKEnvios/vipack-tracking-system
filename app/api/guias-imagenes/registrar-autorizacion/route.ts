@@ -1,4 +1,3 @@
-import { obtenerConsentimientoCliente } from "@/lib/guias-imagenes-consentimiento";
 import { NextRequest, NextResponse } from "next/server";
 
 import { verificarSesionAdmin } from "@/lib/vipack-auth";
@@ -386,18 +385,6 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const consentimientoCliente =
-            await obtenerConsentimientoCliente(
-                datos.idCliente,
-                cliente.telefono
-            );
-
-        if (!consentimientoCliente) {
-            return error(
-                "La clienta requiere consentimiento de WhatsApp.",
-                403
-            );
-        }
 
         const almacenada =
             await guardarImagenTemporal(imagen);
@@ -447,7 +434,7 @@ export async function POST(request: NextRequest) {
         registroIniciado = true;
 
         const resultado = await supabase.rpc(
-            "registrar_autorizacion_guia_imagen",
+            "registrar_revision_administrativa_guia",
             {
                 p_id_cliente: datos.idCliente,
                 p_nombre: cliente.nombre,
@@ -462,9 +449,7 @@ export async function POST(request: NextRequest) {
                 p_referencia: datos.referencia,
                 p_expira: new Date(
                     datos.expira * 1000
-                ).toISOString(),
-                p_origen: consentimientoCliente.origen,
-                p_evidencia: consentimientoCliente.evidencia
+                ).toISOString()
             }
         );
 
@@ -536,7 +521,7 @@ export async function POST(request: NextRequest) {
             idNotificacion: fila.id_notificacion,
             estado: "autorizado",
             autorizacionRegistrada: true,
-            consentimientoRegistrado: true,
+            revisionAdministrativaRegistrada: true,
             imagenTemporalRegistrada: true,
             envioAutorizado: false,
             whatsappEnviado: false

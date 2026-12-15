@@ -245,7 +245,7 @@ export async function autorizarGuiaImagen(
             preparada.success !== true ||
             preparada.envioAutorizado !== false ||
             preparada.autorizacionRegistrada !== false ||
-            preparada.requiereConsentimiento !== true ||
+            preparada.requiereRevisionAdministrativa !== true ||
             preparada.requiereVerificacionIdentidad !== true ||
             !objeto(preparada.cliente) ||
             preparada.cliente.idCliente !== cliente.idCliente ||
@@ -302,7 +302,7 @@ export async function autorizarGuiaImagen(
             resultado.success === true &&
             resultado.estado === "autorizado" &&
             resultado.autorizacionRegistrada === true &&
-            resultado.consentimientoRegistrado === true &&
+            resultado.revisionAdministrativaRegistrada === true &&
             resultado.imagenTemporalRegistrada === true &&
             resultado.envioAutorizado === false &&
             resultado.whatsappEnviado === false &&
