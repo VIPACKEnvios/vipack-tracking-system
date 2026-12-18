@@ -2098,7 +2098,6 @@ export default function GuiasPorImagen() {
   const loteEnviable =
     lotePreparado &&
     guias.every(guia =>
-      estadoIdentidadFirmada(guia) === "vigente" &&
       ["image/jpeg", "image/png"].includes(guia.archivo.type) &&
       guia.archivo.size > 0 &&
       guia.archivo.size <= 4 * 1024 * 1024
@@ -2107,13 +2106,56 @@ export default function GuiasPorImagen() {
   const enviarGuiasWhatsApp = async () => {
     if (procesandoRef.current || !loteEnviable) return;
 
-    if (!window.confirm(
-      "Confirmar envio de " + guias.length +
-      " guia(s) por WhatsApp?"
-    )) return;
+    // El clic en Enviar inicia la operación sin otro permiso.
 
     procesandoRef.current = true;
     setOcupado(true);
+
+
+    const renovarIdentificacion = async (
+      guia: GuiaImagen
+    ): Promise<GuiaImagen> => {
+      const confirmado = guia.clienteConfirmado;
+
+      if (!guia.datos || !confirmado) {
+        throw new Error("Falta identificar al cliente de la guia.");
+      }
+
+      const identificacion = await buscarClienteGuia(guia.datos);
+      const candidatos = identificacion.candidatos.filter(
+        item => item.idCliente === confirmado.idCliente
+      );
+      const candidato = candidatos[0];
+
+      const actualizada: GuiaImagen = {
+        ...guia,
+        identificacion,
+        firmaCliente: firmaIdentificacion(guia.datos),
+      };
+
+      if (
+        candidatos.length !== 1 ||
+        !candidato ||
+        candidato.nombre !== confirmado.nombre ||
+        candidato.telefonoParcial !== confirmado.telefonoParcial ||
+        !puedeConfirmarCliente(actualizada, candidato) ||
+        !identidadFirmadaVigente(candidato, Date.now())
+      ) {
+        throw new Error(
+          "No se pudo verificar al mismo cliente para la guia " +
+          guia.datos.rastreo + ". Revisa sus datos."
+        );
+      }
+
+      return {
+        ...actualizada,
+        clienteConfirmado: {
+          ...confirmado,
+          identidadFirmada: candidato.identidadFirmada,
+          identidadExpiraEn: candidato.identidadExpiraEn,
+        },
+      };
+    };
 
     let aceptadas = 0;
     let duplicadas = 0;
@@ -2121,7 +2163,8 @@ export default function GuiasPorImagen() {
     try {
       setMensaje("Verificando clientes y disponibilidad del servicio...");
 
-      for (const guia of guias) {
+      for (const guiaOriginal of guias) {
+        const guia = await renovarIdentificacion(guiaOriginal);
         const entrada = entradaPersistente(guia);
         const cliente = guia.clienteConfirmado;
         const expira = Date.parse(cliente?.identidadExpiraEn || "");
@@ -2203,7 +2246,8 @@ export default function GuiasPorImagen() {
         }
       }
 
-      for (const guia of guias) {
+      for (const guiaOriginal of guias) {
+        const guia = await renovarIdentificacion(guiaOriginal);
         const entrada = entradaPersistente(guia);
         const clave = clavePersistente(guia);
         const cliente = guia.clienteConfirmado;
@@ -2400,8 +2444,12 @@ export default function GuiasPorImagen() {
         duplicadas + " guias previamente procesadas."
       );
 
-    } catch {
-      setMensaje("Operacion interrumpida. No reenviar sin consultar. Aceptadas: " + aceptadas);
+    } catch (error) {
+      setMensaje(
+        (error instanceof Error ? error.message : "Operacion interrumpida.") +
+        " Guias aceptadas: " + aceptadas +
+        ". Consulta el historial antes de reintentar."
+      );
     } finally {
       procesandoRef.current = false;
       setOcupado(false);
@@ -2896,10 +2944,10 @@ export default function GuiasPorImagen() {
                           }`}
                         >
                           {estadoIdentidadFirmada(guia) === "vigente"
-                            ? "Identidad firmada vigente. Envio no autorizado."
+                            ? "Cliente identificado. Listo para continuar con el envio."
                             : estadoIdentidadFirmada(guia) === "vencida"
-                              ? "Identidad vencida. Vuelve a identificar al cliente antes de autorizar."
-                              : "Identidad firmada no disponible. Envio bloqueado."}
+                              ? "Cliente identificado. La verificacion se renovara automaticamente al enviar."
+                              : "La identificacion se comprobara automaticamente al enviar."}
                         </div>
                       )}
 
